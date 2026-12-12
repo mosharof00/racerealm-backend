@@ -18,6 +18,8 @@ class ResetUserPassword implements ResetsUserPasswords
      */
     public function reset(User $user, array $input): void
     {
+        abort_unless($user->hasAnyRole(['admin', 'super-admin']), 403);
+
         Validator::make($input, [
             'password' => $this->passwordRules(),
         ])->validate();

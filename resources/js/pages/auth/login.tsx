@@ -8,14 +8,12 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Spinner } from '@/components/ui/spinner';
 import AuthLayout from '@/layouts/auth-layout';
-import { register } from '@/routes';
 import { store } from '@/routes/login';
 import { request } from '@/routes/password';
 
 type Props = {
     status?: string;
     canResetPassword: boolean;
-    canRegister: boolean;
 };
 
 type LoginPageProps = {
@@ -27,7 +25,6 @@ type LoginPageProps = {
 export default function Login({
     status,
     canResetPassword,
-    canRegister,
 }: Props) {
     const { system } = usePage<LoginPageProps>().props;
     const systemName = system?.system_name?.trim() || 'the system';
@@ -126,18 +123,6 @@ export default function Login({
                             Sign In
                         </Button>
 
-                        {canRegister && (
-                            <div className="mt-8 text-center text-sm text-muted-foreground">
-                                Don't have an account?{' '}
-                                <TextLink 
-                                    href={register()} 
-                                    tabIndex={5}
-                                    className="font-semibold text-primary transition-colors hover:text-primary/80 hover:underline"
-                                >
-                                    Create account
-                                </TextLink>
-                            </div>
-                        )}
                     </>
                 )}
             </Form>

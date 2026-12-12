@@ -26,10 +26,11 @@ test('admin users can update system branding assets', function (): void {
 
     $this->actingAs($user);
 
+    $png = file_get_contents(public_path('apple-touch-icon.png'));
     $response = $this->post(route('system-settings.update'), [
         'system_name' => 'Acme Admin',
-        'logo' => UploadedFile::fake()->image('logo.png'),
-        'favicon' => UploadedFile::fake()->image('favicon.png'),
+        'logo' => UploadedFile::fake()->createWithContent('logo.png', $png),
+        'favicon' => UploadedFile::fake()->createWithContent('favicon.png', $png),
     ]);
 
     $response->assertRedirect();

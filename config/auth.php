@@ -9,6 +9,7 @@ return [
     'dynamic_otp' => env('DYNAMIC_OTP', true), // Enable or disable dynamic OTP generation
     'otp_testing_value' => env('DEFAULT_OTP', '1234'), // Default OTP for testing purposes
     'send_otp_to_mail' => env('SEND_OTP_TO_MAIL', true),
+    'demo_password' => env('RACE_REALM_DEMO_PASSWORD'),
     'initial_admin' => [
         'email' => env('INITIAL_ADMIN_EMAIL'),
         'password' => env('INITIAL_ADMIN_PASSWORD'),

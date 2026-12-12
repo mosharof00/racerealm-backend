@@ -3,10 +3,14 @@
 use App\Http\Controllers\Web\DashboardController;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
+use Laravel\Fortify\Features;
 
 Route::get('/', function () {
     if (! Auth::check()) {
-        return inertia('auth/login');
+        return inertia('auth/login', [
+            'canResetPassword' => Features::enabled(Features::resetPasswords()),
+            'status' => session('status'),
+        ]);
     }
 
     return Auth::user()->hasAnyRole(['admin', 'super-admin'])
