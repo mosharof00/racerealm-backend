@@ -15,6 +15,7 @@ class EventAttendee extends Model
         'bib_number',
         'race_status',
         'recorded_time',
+        'recorded_time_ms',
         'attendee_data',
         'registered_at',
     ];
@@ -23,6 +24,7 @@ class EventAttendee extends Model
     {
         return [
             'attendee_data' => 'array',
+            'recorded_time_ms' => 'integer',
             'registered_at' => 'datetime',
         ];
     }

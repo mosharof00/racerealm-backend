@@ -23,3 +23,9 @@ Set `APP_URL=http://127.0.0.1:8775` for direct local use. Set `INITIAL_ADMIN_EMA
 For the native timer integration test, set `RACE_REALM_DEMO_PASSWORD` in your local environment and run `php artisan db:seed --class=LocalRaceDemoSeeder`. The fixture creates separate Android and iOS test events and synthetic accounts on the `racerealm.test` domain.
 
 Keep development on `mosharof_dev`. Reserve merges to `main` for approved changes.
+
+## Finish capture API
+
+An Organizer starts a race through the existing API and receives its `run_key`. Send finishes to `POST /api/v1/events/{slug}/race/finish-captures` with the run key and a list of captures. Each capture has a client-generated UUID `operation_id`, integer `elapsed_ms`, and optional `attendee_id`. An identical replay returns the stored result. A conflicting batch is rejected without saving any part of that batch.
+
+The participant response includes active run details and unassigned finishes. Assign one with `PATCH /api/v1/events/{slug}/race/finish-captures/{operation_id}` and the run key and attendee ID. Assignment preserves the capture time. A new race start invalidates the previous run key for writes. A completed race accepts replay of existing captures and assignment of existing No Bib times. The mobile outbox should sync new captures before ending the race.

@@ -6,14 +6,19 @@ use App\Exceptions\ApiException;
 use App\Models\Event;
 use App\Models\EventAttendee;
 use App\Models\Organization;
+use App\Models\RaceFinishCapture;
 use App\Models\RaceSession;
 use App\Models\User;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class RaceService
 {
-    public function __construct(private readonly CertificateService $certificateService) {}
+    public function __construct(
+        private readonly CertificateService $certificateService,
+        private readonly RaceFinishCaptureService $finishCaptureService,
+    ) {}
 
     /**
      * Start a race for an event with selected (or all registered) participants.
@@ -28,6 +33,7 @@ class RaceService
         $event = $this->resolveOrganizerEvent($user, $eventSlug);
 
         return DB::transaction(function () use ($event, $user, $attendeeIds): array {
+            Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
             $attendeeQuery = EventAttendee::query()
                 ->where('event_id', $event->id)
                 ->where('race_status', '!=', 'pending_payment');
@@ -38,9 +44,9 @@ class RaceService
                 $attendeeQuery->whereNotIn('race_status', ['finished', 'dnf']);
             }
 
-            $matchingCount = (clone $attendeeQuery)->count();
+            $matchedIds = (clone $attendeeQuery)->pluck('id');
 
-            if ($matchingCount === 0) {
+            if ($matchedIds->isEmpty()) {
                 throw new ApiException('No valid participants found for this event to start the race.', 422);
             }
 
@@ -51,6 +57,7 @@ class RaceService
             $raceSession = RaceSession::query()->updateOrCreate(
                 ['event_id' => $event->id],
                 [
+                    'run_key' => (string) Str::uuid(),
                     'started_by' => $user->id,
                     'status' => 'in_progress',
                     'started_at' => now(),
@@ -58,14 +65,26 @@ class RaceService
                 ]
             );
 
+            $previousParticipants = EventAttendee::query()
+                ->where('race_session_id', $raceSession->id)
+                ->whereNotIn('id', $matchedIds);
+
+            (clone $previousParticipants)->where('race_status', 'in_progress')->update([
+                'race_status' => 'registered',
+            ]);
+            $previousParticipants->update(['race_session_id' => null]);
+
             $attendeeQuery->update([
                 'race_session_id' => $raceSession->id,
                 'race_status' => 'in_progress',
+                'recorded_time' => null,
+                'recorded_time_ms' => null,
             ]);
 
             $participants = $this->buildParticipantList($event->id);
 
             return [
+                'run_key' => $raceSession->run_key,
                 'participants_count' => count($participants),
                 'participants' => $participants,
             ];
@@ -84,6 +103,7 @@ class RaceService
         $event = $this->resolveOrganizerEvent($user, $eventSlug);
 
         return DB::transaction(function () use ($event): array {
+            Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
             $raceSession = RaceSession::query()
                 ->where('event_id', $event->id)
                 ->first();
@@ -138,6 +158,19 @@ class RaceService
         $user = Auth::user();
         $event = $this->resolveOrganizerEvent($user, $eventSlug);
 
+        return DB::transaction(function () use ($event, $data): array {
+            Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
+
+            return $this->updateParticipant($event, $data);
+        });
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function updateParticipant(Event $event, array $data): array
+    {
         $query = EventAttendee::query()->where('event_id', $event->id);
 
         if (! empty($data['attendee_id'])) {
@@ -201,6 +234,7 @@ class RaceService
 
         if (array_key_exists('recorded_time', $data)) {
             $updateData['recorded_time'] = $data['recorded_time'];
+            $updateData['recorded_time_ms'] = $data['recorded_time'] === null ? null : (int) $data['recorded_time'] * 1000;
         }
 
         if (! empty($updateData)) {
@@ -214,6 +248,7 @@ class RaceService
             'name' => $this->resolveParticipantName($attendee),
             'race_status' => (string) $attendee->race_status,
             'recorded_time' => $attendee->recorded_time,
+            'recorded_time_ms' => $attendee->recorded_time_ms,
         ];
     }
 
@@ -267,6 +302,7 @@ class RaceService
                 'avatar_url' => $attendee->user?->avatar,
                 'race_status' => (string) $attendee->race_status,
                 'recorded_time' => $attendee->recorded_time,
+                'recorded_time_ms' => $attendee->recorded_time_ms,
             ];
         })->all();
 
@@ -276,6 +312,16 @@ class RaceService
             ->get();
 
         return [
+            'run_key' => $raceSession?->run_key,
+            'started_at' => $raceSession?->started_at?->toISOString(),
+            'session_status' => $raceSession?->status,
+            'unassigned_finishes' => $raceSession?->run_key === null ? [] : RaceFinishCapture::query()
+                ->where('run_key', $raceSession->run_key)
+                ->whereNull('attendee_id')
+                ->orderBy('elapsed_ms')
+                ->orderBy('id')
+                ->get(['operation_id', 'elapsed_ms'])
+                ->all(),
             'summary' => [
                 'total' => $allInEvent->count(),
                 'finished' => $allInEvent->where('race_status', 'finished')->count(),
@@ -286,6 +332,25 @@ class RaceService
             ],
             'participants' => $participants,
         ];
+    }
+
+    /**
+     * @param  list<array{operation_id: string, elapsed_ms: int, attendee_id?: int|null}>  $captures
+     * @return list<array{operation_id: string, elapsed_ms: int, attendee_id: int|null}>
+     */
+    public function syncFinishCaptures(string $eventSlug, string $runKey, array $captures): array
+    {
+        $event = $this->resolveOrganizerEvent(Auth::user(), $eventSlug);
+
+        return $this->finishCaptureService->sync($event, $runKey, $captures);
+    }
+
+    /** @return array{operation_id: string, elapsed_ms: int, attendee_id: int|null} */
+    public function assignFinishCapture(string $eventSlug, string $runKey, string $operationId, int $attendeeId): array
+    {
+        $event = $this->resolveOrganizerEvent(Auth::user(), $eventSlug);
+
+        return $this->finishCaptureService->assign($event, $runKey, $operationId, $attendeeId);
     }
 
     /**
@@ -333,6 +398,7 @@ class RaceService
                     'avatar_url' => $attendee->user?->avatar,
                     'race_status' => (string) $attendee->race_status,
                     'recorded_time' => $attendee->recorded_time,
+                    'recorded_time_ms' => $attendee->recorded_time_ms,
                 ];
             })->all();
     }

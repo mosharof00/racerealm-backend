@@ -10,6 +10,7 @@ class RaceSession extends Model
 {
     protected $fillable = [
         'event_id',
+        'run_key',
         'started_by',
         'status',
         'started_at',
