@@ -44,5 +44,8 @@ jobs:
       - name: Build Assets
         run: npm run build
 
+      - name: Check admin types
+        run: npm run types:check
+
       - name: Tests
         run: ./vendor/bin/pest

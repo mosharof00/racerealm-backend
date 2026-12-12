@@ -404,7 +404,7 @@ export default function EditProduct({ product, categories, tags, pointsPerDollar
                 });
 
                 // Auto-switch to first tab that has an error
-                const tabOrder = ['general', 'inventory', 'variations', 'seo'];
+                const tabOrder: TabKey[] = ['general', 'inventory', 'variations', 'seo'];
                 for (const t of tabOrder) {
                     const hasErr = Object.keys(errs).some((k) => {
                         if (t === 'general') return ['name', 'slug', 'type', 'regular_price', 'sale_price', 'short_description', 'description', 'featured_image', 'status', 'category_id'].includes(k);

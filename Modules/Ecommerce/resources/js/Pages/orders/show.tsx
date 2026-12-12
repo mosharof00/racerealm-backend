@@ -86,7 +86,7 @@ export default function ShowOrder({ order }: Props) {
     const [pendingChange, setPendingChange] = useState<PendingStatusChange | null>(null);
     const [copiedField, setCopiedField] = useState<string | null>(null);
 
-    const extractTokenFromNote = (note?: string | null, pattern: RegExp): string | null => {
+    const extractTokenFromNote = (note: string | null | undefined, pattern: RegExp): string | null => {
         if (!note) return null;
         const match = note.match(pattern);
         return match ? match[1] : null;

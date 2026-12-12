@@ -29,7 +29,8 @@ interface Order {
     id: number;
     uid: string;
     status: 'pending' | 'processing' | 'shipped' | 'delivered' | 'cancelled' | 'refunded';
-    payment_method: 'points' | 'cash';
+    payment_method: 'points' | 'cash' | 'stripe';
+    payment_status?: string | null;
     total: string;
     points_used: number;
     created_at: string;
