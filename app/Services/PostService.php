@@ -1,0 +1,473 @@
+<?php
+
+namespace App\Services;
+
+use App\Exceptions\ApiException;
+use App\Helpers\Helper;
+use App\Models\Club;
+use App\Models\Comment;
+use App\Models\Post;
+use App\Models\User;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+
+class PostService
+{
+    public function store(array $data): Post
+    {
+        /** @var User|null $user */
+        $user = Auth::user();
+        if (! $user) {
+            abort(401, 'Unauthenticated.');
+        }
+
+        $clubId = null;
+        if (! empty($data['club_slug'])) {
+            $clubId = Club::query()->where('slug', $data['club_slug'])->value('id');
+            if (! $clubId) {
+                throw new ApiException('Selected club does not exist.', 404);
+            }
+        } elseif (! empty($data['club_id'])) {
+            $clubId = Club::query()->where('id', $data['club_id'])->value('id');
+            if (! $clubId) {
+                throw new ApiException('Selected club does not exist.', 404);
+            }
+        }
+
+        try {
+            return DB::transaction(function () use ($data, $user, $clubId) {
+                $imagePaths = [];
+
+                if (isset($data['image']) && $data['image'] instanceof UploadedFile) {
+                    $imagePaths[] = $data['image']->store('posts/images', 'public');
+                }
+
+                $imagesInput = $data['images'] ?? $data['photos'] ?? [];
+                if (is_array($imagesInput)) {
+                    foreach ($imagesInput as $file) {
+                        if ($file instanceof UploadedFile) {
+                            $imagePaths[] = $file->store('posts/images', 'public');
+                        }
+                    }
+                }
+
+                $videoPath = null;
+                $videoPaths = [];
+
+                if (isset($data['video']) && $data['video'] instanceof UploadedFile) {
+                    $videoPath = $data['video']->store('posts/videos', 'public');
+                    $videoPaths[] = $videoPath;
+                }
+
+                $videosInput = $data['videos'] ?? [];
+                if (is_array($videosInput)) {
+                    foreach ($videosInput as $file) {
+                        if ($file instanceof UploadedFile) {
+                            $stored = $file->store('posts/videos', 'public');
+                            $videoPaths[] = $stored;
+                            if (! $videoPath) {
+                                $videoPath = $stored;
+                            }
+                        }
+                    }
+                }
+
+                $slugSeed = ! empty($data['caption'])
+                    ? Str::limit(trim($data['caption']), 30, '')
+                    : 'post-'.Str::random(6);
+
+                $slug = Helper::makeSlug($slugSeed, 'posts');
+
+                $post = Post::create([
+                    'slug' => $slug,
+                    'club_id' => $clubId,
+                    'author_id' => $user->id,
+                    'caption' => $data['caption'] ?? null,
+                    'images' => ! empty($imagePaths) ? $imagePaths : null,
+                    'video' => $videoPath,
+                    'videos' => ! empty($videoPaths) ? $videoPaths : null,
+                    'external_link' => $data['external_link'] ?? null,
+                    'post_date' => now(),
+                    'status' => 'active',
+                ]);
+
+                return $post->load(['author', 'club']);
+            });
+        } catch (\Exception $e) {
+            Log::error('PostService::store error', ['error' => $e->getMessage()]);
+            throw $e;
+        }
+    }
+
+    public function list(array $filters): array
+    {
+        /** @var User|null $user */
+        $user = Auth::user();
+
+        $query = Post::query()
+            ->with(['author', 'club'])
+            ->where('status', 'active');
+
+        $search = $filters['query'] ?? null;
+        if (! empty($search)) {
+            $query->where('caption', 'like', '%'.$search.'%');
+        }
+
+        $filter = strtolower((string) ($filters['scope'] ?? ''));
+        $clubSlug = $filters['club_slug'] ?? $filters['club'] ?? null;
+
+        if (! empty($clubSlug)) {
+            $query->whereHas('club', function ($q) use ($clubSlug) {
+                $q->where('slug', $clubSlug);
+            });
+        } elseif ($filter === 'my_feed') {
+            if ($user) {
+                $query->where('author_id', $user->id);
+            }
+        } elseif ($filter === 'following_only') {
+            if ($user) {
+                $followingIds = DB::table('follows')
+                    ->where('follower_id', $user->id)
+                    ->pluck('following_id');
+
+                $query->whereIn('author_id', $followingIds);
+            }
+        } elseif ($filter === 'club_only') {
+            $query->whereNotNull('club_id');
+        } else {
+            // Default feed: exclude the authenticated user's own posts
+            if ($user) {
+                $query->where('author_id', '!=', $user->id);
+            }
+        }
+
+        $perPage = isset($filters['per_page']) ? (int) $filters['per_page'] : 15;
+        $posts = $query->orderBy('id', 'desc')->paginate($perPage);
+
+        $postsData = collect($posts->items())
+            ->map(fn ($post) => $this->formatPostRecord($post))
+            ->all();
+
+        return [
+            'posts' => $postsData,
+            'pagination' => [
+                'current_page' => $posts->currentPage(),
+                'last_page' => $posts->lastPage(),
+                'per_page' => $posts->perPage(),
+                'total' => $posts->total(),
+            ],
+        ];
+    }
+
+    public function formatPostRecord(Post $post): array
+    {
+        $creator = $post->author;
+        $club = $post->club;
+        $authUserId = Auth::id();
+
+        $postCreator = null;
+        if ($club) {
+            $postCreator = [
+                'slug' => $club->slug,
+                'name' => $club->name,
+                'avatar' => $club->avatar_url,
+                'is_club' => true,
+                'is_following' => false,
+            ];
+        } elseif ($creator) {
+            $isFollowing = $authUserId && $authUserId !== $creator->id
+                ? DB::table('follows')
+                    ->where('follower_id', $authUserId)
+                    ->where('following_id', $creator->id)
+                    ->exists()
+                : false;
+
+            $postCreator = [
+                'slug' => $creator->username,
+                'name' => $creator->name,
+                'avatar' => $creator->avatar,
+                'is_club' => false,
+                'is_following' => $isFollowing,
+            ];
+        }
+
+        return [
+            'slug' => $post->slug,
+            'post_creator' => $postCreator,
+            'caption' => $post->caption,
+            'images' => $post->images ?? [],
+            'videos' => $post->videos ?? [],
+            'likes_count' => (int) ($post->likes_count ?? 0),
+            'comments_count' => (int) ($post->comments_count ?? 0),
+            'is_liked' => (bool) $post->is_liked,
+            'share_link' => $post->generateShareLink('post'),
+            'created_at' => $post->created_at ? $post->created_at->diffForHumans() : 'just now',
+        ];
+    }
+
+    public function show(string $slug): Post
+    {
+        return Post::query()
+            ->with(['author', 'club'])
+            ->where('slug', $slug)
+            ->firstOrFail();
+    }
+
+    public function update(string $slug, array $data): Post
+    {
+        /** @var Post $post */
+        $post = Post::query()->where('slug', $slug)->firstOrFail();
+
+        /** @var User|null $user */
+        $user = Auth::user();
+        if (! $user) {
+            abort(401, 'Unauthenticated.');
+        }
+
+        $isAdmin = $user->hasRole('admin');
+
+        if (! $isAdmin && $post->author_id !== $user->id) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        try {
+            return DB::transaction(function () use ($post, $data) {
+                $updateData = [];
+
+                if (array_key_exists('caption', $data)) {
+                    $updateData['caption'] = $data['caption'];
+                }
+
+                if (array_key_exists('external_link', $data)) {
+                    $updateData['external_link'] = $data['external_link'];
+                }
+
+                // if (array_key_exists('club_slug', $data)) {
+                //     if (! empty($data['club_slug'])) {
+                //         $clubId = Club::query()->where('slug', $data['club_slug'])->value('id');
+                //         if (! $clubId) {
+                //             throw new ApiException('Selected club does not exist.', 404);
+                //         }
+                //         $updateData['club_id'] = $clubId;
+                //     } else {
+                //         $updateData['club_id'] = null;
+                //     }
+                // }
+
+                if (isset($data['images']) && is_array($data['images'])) {
+                    $imagePaths = [];
+                    foreach ($data['images'] as $file) {
+                        if ($file instanceof UploadedFile) {
+                            $imagePaths[] = $file->store('posts/images', 'public');
+                        }
+                    }
+                    if (! empty($imagePaths)) {
+                        $updateData['images'] = $imagePaths;
+                    }
+                }
+
+                if (isset($data['videos']) && is_array($data['videos'])) {
+                    $videoPaths = [];
+                    $videoPath = null;
+                    foreach ($data['videos'] as $file) {
+                        if ($file instanceof UploadedFile) {
+                            $stored = $file->store('posts/videos', 'public');
+                            $videoPaths[] = $stored;
+                            if (! $videoPath) {
+                                $videoPath = $stored;
+                            }
+                        }
+                    }
+                    if (! empty($videoPaths)) {
+                        $updateData['videos'] = $videoPaths;
+                        $updateData['video'] = $videoPath;
+                    }
+                }
+
+                $post->update($updateData);
+
+                return $post->fresh(['author', 'club']);
+            });
+        } catch (\Exception $e) {
+            Log::error('PostService::update error', ['error' => $e->getMessage()]);
+            throw $e;
+        }
+    }
+
+    public function delete(string $slug): bool
+    {
+        /** @var Post $post */
+        $post = Post::query()->where('slug', $slug)->firstOrFail();
+
+        /** @var User|null $user */
+        $user = Auth::user();
+        if (! $user) {
+            abort(401, 'Unauthenticated.');
+        }
+
+        $isAdmin = $user->hasRole('admin');
+
+        if (! $isAdmin && $post->author_id !== $user->id) {
+            abort(403, 'Unauthorized action.');
+        }
+
+        return (bool) $post->delete();
+    }
+
+    public function toggleLike(string $slug): array
+    {
+        /** @var User|null $user */
+        $user = Auth::user();
+        if (! $user) {
+            abort(401, 'Unauthenticated.');
+        }
+
+        $post = Post::query()->where('slug', $slug)->firstOrFail();
+
+        $existingLike = $post->likes()->where('user_id', $user->id)->first();
+
+        if ($existingLike) {
+            $existingLike->delete();
+            if ($post->likes_count > 0) {
+                $post->decrement('likes_count');
+            }
+            $isLiked = false;
+        } else {
+            $post->likes()->create(['user_id' => $user->id]);
+            $post->increment('likes_count');
+            $isLiked = true;
+        }
+
+        return [
+            'slug' => $post->slug,
+            'is_liked' => $isLiked,
+            'likes_count' => (int) $post->fresh()->likes_count,
+        ];
+    }
+
+    public function storeComment(string $slug, array $data): array
+    {
+        /** @var User|null $user */
+        $user = Auth::user();
+        if (! $user) {
+            abort(401, 'Unauthenticated.');
+        }
+
+        $post = Post::query()->where('slug', $slug)->firstOrFail();
+
+        $content = $data['comment'] ?? $data['content'] ?? '';
+        $parentId = ! empty($data['parent_id']) ? (int) $data['parent_id'] : null;
+
+        if ($parentId) {
+            $parentExists = Comment::query()
+                ->where('id', $parentId)
+                ->where('post_id', $post->id)
+                ->exists();
+
+            if (! $parentExists) {
+                throw new ApiException('Parent comment does not exist for this post.', 404);
+            }
+        }
+
+        $comment = Comment::create([
+            'post_id' => $post->id,
+            'user_id' => $user->id,
+            'parent_id' => $parentId,
+            'content' => $content,
+        ]);
+
+        $post->increment('comments_count');
+
+        $comment->load(['user', 'replies.user']);
+
+        return $this->formatCommentRecord($comment);
+    }
+
+    public function listComments(string $slug, array $filters): array
+    {
+        $post = Post::query()->where('slug', $slug)->firstOrFail();
+
+        $perPage = isset($filters['per_page']) ? (int) $filters['per_page'] : 15;
+
+        $paginator = Comment::query()
+            ->with(['user', 'replies.user', 'replies.replies.user'])
+            ->where('post_id', $post->id)
+            ->whereNull('parent_id')
+            ->orderBy('id', 'desc')
+            ->paginate($perPage);
+
+        $comments = collect($paginator->items())
+            ->map(fn ($comment) => $this->formatCommentRecord($comment))
+            ->all();
+
+        return [
+            'post_slug' => $post->slug,
+            'comments' => $comments,
+            'pagination' => [
+                'current_page' => $paginator->currentPage(),
+                'last_page' => $paginator->lastPage(),
+                'per_page' => $paginator->perPage(),
+                'total' => $paginator->total(),
+            ],
+        ];
+    }
+
+    public function toggleCommentLike(int $commentId): array
+    {
+        /** @var User|null $user */
+        $user = Auth::user();
+        if (! $user) {
+            abort(401, 'Unauthenticated.');
+        }
+
+        $comment = Comment::query()->findOrFail($commentId);
+
+        $existingLike = $comment->likes()->where('user_id', $user->id)->first();
+
+        if ($existingLike) {
+            $existingLike->delete();
+            $isLiked = false;
+        } else {
+            $comment->likes()->create(['user_id' => $user->id]);
+            $isLiked = true;
+        }
+
+        return [
+            'comment_id' => $comment->id,
+            'is_liked' => $isLiked,
+            'likes_count' => $comment->likes()->count(),
+        ];
+    }
+
+    protected function formatCommentRecord(Comment $comment): array
+    {
+        $commenter = $comment->user;
+
+        $replies = [];
+        if ($comment->relationLoaded('replies') && $comment->replies) {
+            $replies = $comment->replies
+                ->map(fn ($reply) => $this->formatCommentRecord($reply))
+                ->all();
+        }
+
+        return [
+            'comment_id' => $comment->id,
+            'parent_id' => $comment->parent_id,
+            'comment' => $comment->content,
+            'commenter' => $commenter ? [
+                'username' => $commenter->username,
+                'name' => $commenter->name,
+                'avatar' => $commenter->avatar,
+            ] : null,
+            'likes_count' => $comment->likes()->count(),
+            'replies_count' => $comment->replies()->count(),
+            'is_liked' => (bool) $comment->is_liked,
+            'is_own_comment' => Auth::id() === $comment->user_id,
+            'created_at' => $comment->created_at ? $comment->created_at->diffForHumans() : 'just now',
+            'replies' => $replies,
+        ];
+    }
+}

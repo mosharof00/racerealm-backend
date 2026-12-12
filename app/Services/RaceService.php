@@ -1,0 +1,368 @@
+<?php
+
+namespace App\Services;
+
+use App\Exceptions\ApiException;
+use App\Models\Event;
+use App\Models\EventAttendee;
+use App\Models\Organization;
+use App\Models\RaceSession;
+use App\Models\User;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+
+class RaceService
+{
+    public function __construct(private readonly CertificateService $certificateService) {}
+
+    /**
+     * Start a race for an event with selected (or all registered) participants.
+     *
+     * @param  array<int>  $attendeeIds
+     * @return array<string, mixed>
+     */
+    public function startRace(string $eventSlug, array $attendeeIds = []): array
+    {
+        /** @var User $user */
+        $user = Auth::user();
+        $event = $this->resolveOrganizerEvent($user, $eventSlug);
+
+        return DB::transaction(function () use ($event, $user, $attendeeIds): array {
+            $attendeeQuery = EventAttendee::query()
+                ->where('event_id', $event->id)
+                ->where('race_status', '!=', 'pending_payment');
+
+            if (! empty($attendeeIds)) {
+                $attendeeQuery->whereIn('id', $attendeeIds);
+            } else {
+                $attendeeQuery->whereNotIn('race_status', ['finished', 'dnf']);
+            }
+
+            $matchingCount = (clone $attendeeQuery)->count();
+
+            if ($matchingCount === 0) {
+                throw new ApiException('No valid participants found for this event to start the race.', 422);
+            }
+
+            // Update event status to in_progress
+            $event->update(['status' => 'in_progress']);
+
+            // Single race session per event: update or create
+            $raceSession = RaceSession::query()->updateOrCreate(
+                ['event_id' => $event->id],
+                [
+                    'started_by' => $user->id,
+                    'status' => 'in_progress',
+                    'started_at' => now(),
+                    'ended_at' => null,
+                ]
+            );
+
+            $attendeeQuery->update([
+                'race_session_id' => $raceSession->id,
+                'race_status' => 'in_progress',
+            ]);
+
+            $participants = $this->buildParticipantList($event->id);
+
+            return [
+                'participants_count' => count($participants),
+                'participants' => $participants,
+            ];
+        });
+    }
+
+    /**
+     * Stop/End a race session for an event and generate certificates for participants.
+     *
+     * @return array<string, mixed>
+     */
+    public function stopRace(string $eventSlug): array
+    {
+        /** @var User $user */
+        $user = Auth::user();
+        $event = $this->resolveOrganizerEvent($user, $eventSlug);
+
+        return DB::transaction(function () use ($event): array {
+            $raceSession = RaceSession::query()
+                ->where('event_id', $event->id)
+                ->first();
+
+            if ($raceSession) {
+                $raceSession->update([
+                    'status' => 'completed',
+                    'ended_at' => now(),
+                ]);
+            }
+
+            // Update event status to completed
+            $event->update(['status' => 'completed']);
+
+            // Any racers still in_progress when race is stopped did not finish -> mark as dnf
+            EventAttendee::query()
+                ->where('event_id', $event->id)
+                ->where('race_status', 'in_progress')
+                ->update(['race_status' => 'dnf']);
+
+            $allInEvent = EventAttendee::query()
+                ->where('event_id', $event->id)
+                ->where('race_status', '!=', 'pending_payment')
+                ->get();
+
+            // Generate certificates for participants using DomPDF
+            $certificatesCount = $this->certificateService->generateCertificatesForEvent($event);
+
+            return [
+                'summary' => [
+                    'total' => $allInEvent->count(),
+                    'finished' => $allInEvent->where('race_status', 'finished')->count(),
+                    'dnf' => $allInEvent->where('race_status', 'dnf')->count(),
+                    'dns' => $allInEvent->where('race_status', 'dns')->count(),
+                    'in_progress' => $allInEvent->where('race_status', 'in_progress')->count(),
+                    'registered' => $allInEvent->where('race_status', 'registered')->count(),
+                    'certificates_created' => $certificatesCount,
+                ],
+            ];
+        });
+    }
+
+    /**
+     * Record or update a participant's race result.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    public function recordParticipant(string $eventSlug, array $data): array
+    {
+        /** @var User $user */
+        $user = Auth::user();
+        $event = $this->resolveOrganizerEvent($user, $eventSlug);
+
+        $query = EventAttendee::query()->where('event_id', $event->id);
+
+        if (! empty($data['attendee_id'])) {
+            $query->where('id', $data['attendee_id']);
+        } elseif (! empty($data['bib_number'])) {
+            $query->where('bib_number', $data['bib_number']);
+        } else {
+            throw new ApiException('Either attendee_id or bib_number is required.', 422);
+        }
+
+        /** @var EventAttendee|null $attendee */
+        $attendee = $query->first();
+
+        if (! $attendee) {
+            throw new ApiException('Participant not found for this event.', 404);
+        }
+
+        $updateData = [];
+
+        // Support editing racer name specifically for this event
+        $newName = trim((string) ($data['name'] ?? $data['racer_name'] ?? ''));
+        $newFirstName = trim((string) ($data['first_name'] ?? ''));
+        $newLastName = trim((string) ($data['last_name'] ?? ''));
+
+        if ($newName !== '') {
+            $parts = explode(' ', $newName, 2);
+            $newFirstName = $parts[0];
+            $newLastName = $parts[1] ?? '';
+        }
+
+        if ($newFirstName !== '' || $newLastName !== '') {
+            $attendeeData = $attendee->attendee_data ?? [];
+            if ($newFirstName !== '') {
+                $attendeeData['first_name'] = $newFirstName;
+            }
+            if ($newLastName !== '') {
+                $attendeeData['last_name'] = $newLastName;
+            }
+            $attendeeData['name'] = trim($newFirstName.' '.$newLastName);
+            $updateData['attendee_data'] = $attendeeData;
+        }
+
+        if (! empty($data['bib_number'])) {
+            $newBib = (string) $data['bib_number'];
+            $bibExists = EventAttendee::query()
+                ->where('event_id', $event->id)
+                ->where('bib_number', $newBib)
+                ->where('id', '!=', $attendee->id)
+                ->exists();
+
+            if ($bibExists) {
+                throw new ApiException('Bib number is already assigned to another participant in this event.', 422);
+            }
+
+            $updateData['bib_number'] = $newBib;
+        }
+
+        if (! empty($data['race_status'])) {
+            $updateData['race_status'] = $data['race_status'];
+        }
+
+        if (array_key_exists('recorded_time', $data)) {
+            $updateData['recorded_time'] = $data['recorded_time'];
+        }
+
+        if (! empty($updateData)) {
+            $attendee->update($updateData);
+            $attendee->refresh();
+        }
+
+        return [
+            'id' => (int) $attendee->id,
+            'bib_number' => $attendee->bib_number,
+            'name' => $this->resolveParticipantName($attendee),
+            'race_status' => (string) $attendee->race_status,
+            'recorded_time' => $attendee->recorded_time,
+        ];
+    }
+
+    /**
+     * List participants and race overview for the event.
+     *
+     * @param  array<string, mixed>  $filters
+     * @return array<string, mixed>
+     */
+    public function getRaceParticipants(string $eventSlug, array $filters = []): array
+    {
+        /** @var User $user */
+        $user = Auth::user();
+        $event = $this->resolveOrganizerEvent($user, $eventSlug);
+
+        $raceSession = RaceSession::query()
+            ->where('event_id', $event->id)
+            ->first();
+
+        $query = EventAttendee::query()
+            ->where('event_id', $event->id)
+            ->where('race_status', '!=', 'pending_payment')
+            ->with('user');
+
+        if (! empty($filters['race_status']) && $filters['race_status'] !== 'all') {
+            $query->where('race_status', $filters['race_status']);
+        }
+
+        if (! empty($filters['query'])) {
+            $search = $filters['query'];
+            $query->where(function ($q) use ($search): void {
+                $q->where('bib_number', 'like', '%'.$search.'%')
+                    ->orWhere('attendee_data->name', 'like', '%'.$search.'%')
+                    ->orWhere('attendee_data->first_name', 'like', '%'.$search.'%')
+                    ->orWhere('attendee_data->last_name', 'like', '%'.$search.'%')
+                    ->orWhereHas('user', function ($uq) use ($search): void {
+                        $uq->where('first_name', 'like', '%'.$search.'%')
+                            ->orWhere('last_name', 'like', '%'.$search.'%')
+                            ->orWhere('username', 'like', '%'.$search.'%');
+                    });
+            });
+        }
+
+        $attendees = $query->orderBy('bib_number', 'asc')->get();
+
+        $participants = $attendees->map(function (EventAttendee $attendee): array {
+            return [
+                'id' => (int) $attendee->id,
+                'bib_number' => $attendee->bib_number,
+                'name' => $this->resolveParticipantName($attendee),
+                'avatar_url' => $attendee->user?->avatar,
+                'race_status' => (string) $attendee->race_status,
+                'recorded_time' => $attendee->recorded_time,
+            ];
+        })->all();
+
+        $allInEvent = EventAttendee::query()
+            ->where('event_id', $event->id)
+            ->where('race_status', '!=', 'pending_payment')
+            ->get();
+
+        return [
+            'summary' => [
+                'total' => $allInEvent->count(),
+                'finished' => $allInEvent->where('race_status', 'finished')->count(),
+                'dnf' => $allInEvent->where('race_status', 'dnf')->count(),
+                'dns' => $allInEvent->where('race_status', 'dns')->count(),
+                'in_progress' => $allInEvent->where('race_status', 'in_progress')->count(),
+                'registered' => $allInEvent->where('race_status', 'registered')->count(),
+            ],
+            'participants' => $participants,
+        ];
+    }
+
+    /**
+     * Resolve and validate the organizer owns the event.
+     */
+    private function resolveOrganizerEvent(User $user, string $eventSlug): Event
+    {
+        $org = Organization::query()->where('owner_id', $user->id)->first();
+
+        if (! $org) {
+            throw new ApiException('Organization not found.', 403);
+        }
+
+        /** @var Event|null $event */
+        $event = Event::query()
+            ->where('slug', $eventSlug)
+            ->where('organization_id', $org->id)
+            ->first();
+
+        if (! $event) {
+            throw new ApiException('Event not found.', 404);
+        }
+
+        return $event;
+    }
+
+    /**
+     * Build participant list for the event.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function buildParticipantList(int $eventId): array
+    {
+        return EventAttendee::query()
+            ->where('event_id', $eventId)
+            ->where('race_status', '!=', 'pending_payment')
+            ->with('user')
+            ->orderBy('bib_number', 'asc')
+            ->get()
+            ->map(function (EventAttendee $attendee): array {
+                return [
+                    'id' => (int) $attendee->id,
+                    'bib_number' => $attendee->bib_number,
+                    'name' => $this->resolveParticipantName($attendee),
+                    'avatar_url' => $attendee->user?->avatar,
+                    'race_status' => (string) $attendee->race_status,
+                    'recorded_time' => $attendee->recorded_time,
+                ];
+            })->all();
+    }
+
+    /**
+     * Resolve the display name of a participant (prioritizing custom event name over global user profile).
+     */
+    private function resolveParticipantName(EventAttendee $attendee): string
+    {
+        if (! empty($attendee->attendee_data['name'])) {
+            $name = trim((string) $attendee->attendee_data['name']);
+            if ($name !== '') {
+                return $name;
+            }
+        }
+
+        if (! empty($attendee->attendee_data['first_name'])) {
+            $name = trim(($attendee->attendee_data['first_name'] ?? '').' '.($attendee->attendee_data['last_name'] ?? ''));
+            if ($name !== '') {
+                return $name;
+            }
+        }
+
+        $u = $attendee->user;
+        $name = $u ? trim(($u->first_name ?? '').' '.($u->last_name ?? '')) : '';
+
+        if (empty($name) && $u) {
+            $name = $u->username;
+        }
+
+        return $name ?: 'Participant';
+    }
+}

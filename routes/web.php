@@ -1,0 +1,31 @@
+<?php
+
+use App\Http\Controllers\Web\DashboardController;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Route;
+
+Route::get('/', function () {
+    if (! Auth::check()) {
+        return inertia('auth/login');
+    }
+
+    return Auth::user()->hasAnyRole(['admin', 'super-admin'])
+        ? redirect()->route('dashboard')
+        : redirect('/users');
+})->name('home');
+
+Route::middleware(['auth', 'verified', 'role:admin|super-admin'])->group(function () {
+    Route::get('dashboard', [DashboardController::class, 'index'])->name('dashboard');
+});
+
+// require __DIR__.'/Web/cicd.php';
+
+require __DIR__.'/Web/settings.php';
+require __DIR__.'/Web/auth.php';
+
+require __DIR__.'/Web/users.php';
+
+// core application
+require __DIR__.'/Web/event.php';
+require __DIR__.'/Web/club.php';
+require __DIR__.'/Web/withdraw.php';

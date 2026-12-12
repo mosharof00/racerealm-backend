@@ -1,0 +1,55 @@
+import { createInertiaApp } from '@inertiajs/react';
+import { configureEcho } from '@laravel/echo-react';
+import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
+import { StrictMode } from 'react';
+import { createRoot } from 'react-dom/client';
+import '../css/app.css';
+import { initializeTheme } from '@/hooks/use-appearance';
+
+configureEcho({
+    broadcaster: 'reverb',
+    key: import.meta.env.VITE_REVERB_APP_KEY,
+    wsHost: import.meta.env.VITE_REVERB_HOST || window.location.hostname,
+    wsPort: import.meta.env.VITE_REVERB_PORT ? parseInt(import.meta.env.VITE_REVERB_PORT) : 8080,
+    wssPort: import.meta.env.VITE_REVERB_PORT ? parseInt(import.meta.env.VITE_REVERB_PORT) : 8080,
+    forceTLS: import.meta.env.VITE_REVERB_SCHEME === 'https',
+    enabledTransports: import.meta.env.VITE_REVERB_SCHEME === 'https' ? ['ws', 'wss'] : ['ws'],
+});
+
+const appName = import.meta.env.VITE_APP_NAME || 'Laravel';
+const appPages = import.meta.glob('./pages/**/*.tsx');
+const modulePages = Object.fromEntries(
+    Object.entries(
+        import.meta.glob('../../Modules/*/resources/js/Pages/**/*.tsx'),
+    ).map(([path, loader]) => [
+        path.replace(
+            /^\.\.\/\.\.\/Modules\/[^/]+\/resources\/js\/Pages\//,
+            './pages/',
+        ),
+        loader,
+    ]),
+);
+
+createInertiaApp({
+    title: (title) => (title ? `${title} - ${appName}` : appName),
+    resolve: (name) =>
+        resolvePageComponent(
+            `./pages/${name}.tsx`,
+            Object.assign({}, appPages, modulePages),
+        ),
+    setup({ el, App, props }) {
+        const root = createRoot(el);
+
+        root.render(
+            <StrictMode>
+                <App {...props} />
+            </StrictMode>,
+        );
+    },
+    progress: {
+        color: '#4B5563',
+    },
+});
+
+// This will set light / dark mode on load...
+initializeTheme();

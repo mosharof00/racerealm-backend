@@ -1,0 +1,312 @@
+<?php
+
+namespace App\Models;
+
+// use Illuminate\Contracts\Auth\MustVerifyEmail;
+use App\Concerns\HasStorageUrl;
+use Database\Factories\UserFactory;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Notifications\Notifiable;
+use Laravel\Fortify\TwoFactorAuthenticatable;
+use Modules\Monetization\Models\Payment;
+use Modules\Monetization\Models\Subscription;
+use PHPOpenSourceSaver\JWTAuth\Contracts\JWTSubject;
+use Spatie\Permission\Traits\HasRoles;
+
+class User extends Authenticatable implements JWTSubject
+{
+    /** @use HasFactory<UserFactory> */
+    use HasFactory, HasRoles, HasStorageUrl, Notifiable, SoftDeletes, TwoFactorAuthenticatable;
+
+    /**
+     * The attributes that are mass assignable.
+     *
+     * @var list<string>
+     */
+    protected $fillable = [
+        'first_name',
+        'last_name',
+        'email',
+        'username',
+        'password',
+        'avatar_url',
+        'phone_number',
+        'gender',
+        'location',
+        'country',
+        'date_of_birth',
+        'daily_step_goal',
+        'target_weight',
+        'latitude',
+        'longitude',
+        'terms_accepted_at',
+        'is_profile_selected',
+        'points_balance',
+        'lifetime_points',
+        'notification_prefs',
+        'email_verified_at',
+        'status',
+    ];
+
+    /**
+     * The accessors to append to the model's array form.
+     *
+     * @var list<string>
+     */
+    protected $appends = [
+        'name',
+    ];
+
+    /**
+     * The attributes that should be hidden for serialization.
+     *
+     * @var list<string>
+     */
+    protected $hidden = [
+        'password',
+        'two_factor_secret',
+        'two_factor_recovery_codes',
+        'remember_token',
+    ];
+
+    /**
+     * Get the attributes that should be cast.
+     *
+     * @return array<string, string>
+     */
+    protected function casts(): array
+    {
+        return [
+            'email_verified_at' => 'datetime',
+            'password' => 'hashed',
+            'avatar_url' => 'string',
+            'terms_accepted_at' => 'datetime',
+            'two_factor_confirmed_at' => 'datetime',
+            'is_profile_selected' => 'boolean',
+            'date_of_birth' => 'date',
+            'location' => 'string',
+            'country' => 'string',
+            'gender' => 'string',
+            'daily_step_goal' => 'integer',
+            'target_weight' => 'float',
+            'latitude' => 'string',
+            'longitude' => 'string',
+            'points_balance' => 'integer',
+            'lifetime_points' => 'integer',
+            'notification_prefs' => 'array',
+            'status' => 'string',
+        ];
+    }
+
+    /**
+     * Get the route key for the model.
+     * This tells Laravel to use 'username' instead of 'id' for route model binding.
+     */
+    public function getRouteKeyName(): string
+    {
+        return 'username';
+    }
+
+    public function getJWTIdentifier(): mixed
+    {
+        return $this->getKey();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function getJWTCustomClaims(): array
+    {
+        return [];
+    }
+
+    public function getNameAttribute(): string
+    {
+        $firstName = (string) ($this->first_name ?? '');
+        $lastName = (string) ($this->last_name ?? '');
+
+        $fullName = trim($firstName.' '.$lastName);
+
+        if ($fullName !== '') {
+            return $fullName;
+        }
+
+        return (string) ($this->username ?? $this->email ?? '');
+    }
+
+    public function getAvatarAttribute(mixed $value): string
+    {
+        $raw = $value ?? $this->attributes['avatar_url'] ?? null;
+
+        if (blank($raw)) {
+            $name = $this->name ?? ($this->username ?? 'NA');
+
+            $initials = collect(explode(' ', $name))
+                ->filter()
+                ->map(fn ($word) => strtoupper(substr($word, 0, 1)))
+                ->take(2)
+                ->implode('');
+
+            $colors = ['FF6B6B', '4ECDC4', '1A535C', 'FF9F1C', '2EC4B6'];
+
+            $color = $colors[crc32($name) % count($colors)];
+
+            return "https://ui-avatars.com/api/?name={$initials}&background={$color}&color=fff&size=256";
+        }
+
+        return $this->resolveStorageUrl($raw);
+    }
+
+    public function getEmailNotificationAttribute(): bool
+    {
+        $prefs = $this->notification_prefs;
+        if (is_null($prefs)) {
+            return true;
+        }
+
+        foreach ($prefs as $channels) {
+            if (is_array($channels) && in_array('email', $channels)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public function getPushNotificationAttribute(): bool
+    {
+        $prefs = $this->notification_prefs;
+        if (is_null($prefs)) {
+            return true;
+        }
+
+        foreach ($prefs as $channels) {
+            if (is_array($channels) && in_array('push', $channels)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public function scopeActive($query)
+    {
+        return $query->whereNull('deleted_at');
+    }
+
+    public function organization(): HasOne
+    {
+        return $this->hasOne(Organization::class, 'owner_id');
+    }
+
+    public function subscriptions(): HasMany
+    {
+        return $this->hasMany(Subscription::class);
+    }
+
+    public function payments(): HasMany
+    {
+        return $this->hasMany(Payment::class);
+    }
+
+    public function devices(): HasMany
+    {
+        return $this->hasMany(UserDevice::class);
+    }
+
+    public function oauthAccounts(): HasMany
+    {
+        return $this->hasMany(OauthAccount::class);
+    }
+
+    /**
+     * Users who follow this user.
+     */
+    public function followers(): BelongsToMany
+    {
+        return $this->belongsToMany(User::class, 'follows', 'following_id', 'follower_id')
+            ->withPivot('created_at');
+    }
+
+    /**
+     * Users this user is following.
+     */
+    public function following(): BelongsToMany
+    {
+        return $this->belongsToMany(User::class, 'follows', 'follower_id', 'following_id')
+            ->withPivot('created_at');
+    }
+
+    /**
+     * Check if the user has enabled a specific channel for a notification type.
+     */
+    public function receivesNotificationChannel(string $type, string $channel): bool
+    {
+        $prefs = $this->notification_prefs;
+
+        if (is_null($prefs)) {
+            return false;
+        }
+
+        if (isset($prefs[$type]) && is_array($prefs[$type])) {
+            return in_array($channel, $prefs[$type]);
+        }
+
+        return false;
+    }
+
+    /**
+     * Route notifications for FCM channel.
+     * Returns an array of FCM tokens from active device sessions.
+     */
+    public function routeNotificationForFcm(): array
+    {
+        return $this->devices()
+            ->active()
+            ->whereNotNull('fcm_token')
+            ->pluck('fcm_token')
+            ->all();
+    }
+
+    public function activityLogs(): HasMany
+    {
+        return $this->hasMany(ActivityLog::class);
+    }
+
+    public function eventAttendees(): HasMany
+    {
+        return $this->hasMany(EventAttendee::class);
+    }
+
+    public function userBadges(): HasMany
+    {
+        return $this->hasMany(UserBadge::class);
+    }
+
+    public function badges(): BelongsToMany
+    {
+        return $this->belongsToMany(Badge::class, 'user_badges')
+            ->withPivot(['status', 'progress', 'completed_at'])
+            ->withTimestamps();
+    }
+
+    public function certificates(): HasMany
+    {
+        return $this->hasMany(Certificate::class);
+    }
+
+    public function withdrawals(): HasMany
+    {
+        return $this->hasMany(Withdrawal::class);
+    }
+
+    public function resolveRouteBinding($value, $field = null): ?self
+    {
+        return $this->where($field ?? (is_numeric($value) ? 'id' : 'username'), $value)->firstOrFail();
+    }
+}
