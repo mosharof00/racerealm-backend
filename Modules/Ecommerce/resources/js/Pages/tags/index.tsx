@@ -1,6 +1,4 @@
-import { Head, Link, router, useForm } from '@inertiajs/react';
-import { Edit, Plus, Search, Tag as TagIcon, Trash2 } from 'lucide-react';
-import React, { useState } from 'react';
+import InputError from '@/components/input-error';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -13,8 +11,10 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
-import InputError from '@/components/input-error';
 import AdminLayout from '@/layouts/AdminLayout';
+import { Head, Link, router, useForm } from '@inertiajs/react';
+import { Edit, Plus, Search, Tag as TagIcon, Trash2 } from 'lucide-react';
+import React, { useState } from 'react';
 
 interface Tag {
     id: number;
@@ -77,7 +77,10 @@ export default function ShopTagsIndex({ tags, filters }: Props) {
 
     const handleUpdate = (e: React.FormEvent) => {
         e.preventDefault();
-        if (!editingTag) return;
+
+        if (!editingTag) {
+            return;
+        }
 
         editForm.patch(`/ecommerce/tags/${editingTag.id}`, {
             onSuccess: () => {
@@ -88,7 +91,10 @@ export default function ShopTagsIndex({ tags, filters }: Props) {
     };
 
     const handleDelete = () => {
-        if (!deletingTag) return;
+        if (!deletingTag) {
+            return;
+        }
+
         router.delete(`/ecommerce/tags/${deletingTag.id}`, {
             onSuccess: () => setDeletingTag(null),
         });

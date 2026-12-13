@@ -1,9 +1,5 @@
 import { Head, Link, router } from '@inertiajs/react';
-import {
-    Eye,
-    Search,
-    Trash2,
-} from 'lucide-react';
+import { Eye, Search } from 'lucide-react';
 import React, { useState, useEffect, useRef } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -81,6 +77,7 @@ export default function EventRegistrationsIndex({ registrations, events, filters
     useEffect(() => {
         if (isFirstRender.current) {
             isFirstRender.current = false;
+
             return;
         }
 

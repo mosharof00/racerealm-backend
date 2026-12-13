@@ -20,21 +20,20 @@ export function ImageDropzone({
 }: ImageDropzoneProps) {
     const [isDragging, setIsDragging] = useState(false);
     const inputRef = useRef<HTMLInputElement>(null);
-    const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+    const imageRef = useRef<HTMLImageElement>(null);
+    const localFile = value instanceof File;
+    const displayUrl = typeof value === 'string' && value ? value : existingUrl;
 
     useEffect(() => {
-        if (value instanceof File) {
+        const image = imageRef.current;
+
+        if (value instanceof File && image) {
             const url = URL.createObjectURL(value);
-            setPreviewUrl(url);
+            image.src = url;
+
             return () => URL.revokeObjectURL(url);
-        } else if (typeof value === 'string' && value) {
-            setPreviewUrl(value);
-        } else {
-            setPreviewUrl(null);
         }
     }, [value]);
-
-    const displayUrl = previewUrl || existingUrl || null;
 
     const handleDragOver = (e: React.DragEvent) => {
         e.preventDefault();
@@ -55,6 +54,7 @@ export function ImageDropzone({
 
         if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
             const file = e.dataTransfer.files[0];
+
             if (file.type.startsWith('image/')) {
                 onChange(file);
             }
@@ -70,6 +70,7 @@ export function ImageDropzone({
     const handleRemove = (e: React.MouseEvent) => {
         e.stopPropagation();
         onChange(null);
+
         if (inputRef.current) {
             inputRef.current.value = '';
         }
@@ -91,11 +92,12 @@ export function ImageDropzone({
                 onChange={handleFileSelect}
             />
 
-            {displayUrl ? (
+            {localFile || displayUrl ? (
                 <div className="group relative overflow-hidden rounded-xl border border-slate-200 bg-slate-50 p-2 transition-all dark:border-slate-800 dark:bg-slate-900/50">
                     <div className="relative flex h-52 w-full items-center justify-center overflow-hidden rounded-lg bg-slate-100/80 p-2 dark:bg-slate-800/50">
                         <img
-                            src={displayUrl}
+                            ref={imageRef}
+                            src={localFile ? undefined : displayUrl ?? undefined}
                             alt="Selected preview"
                             className="max-h-full max-w-full rounded-md object-contain transition-transform duration-300 group-hover:scale-105"
                         />

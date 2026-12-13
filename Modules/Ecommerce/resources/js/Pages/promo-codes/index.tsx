@@ -1,10 +1,4 @@
-import { Head, useForm } from '@inertiajs/react';
-import {
-    Plus,
-    Tag as TagIcon,
-    Trash2,
-} from 'lucide-react';
-import React, { useState } from 'react';
+import InputError from '@/components/input-error';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -16,8 +10,14 @@ import {
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
-import InputError from '@/components/input-error';
 import AdminLayout from '@/layouts/AdminLayout';
+import { Head, useForm } from '@inertiajs/react';
+import {
+    Plus,
+    Tag as TagIcon,
+    Trash2,
+} from 'lucide-react';
+import React, { useState } from 'react';
 
 interface ShopPromoCode {
     id: number;

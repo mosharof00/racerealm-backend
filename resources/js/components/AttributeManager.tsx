@@ -1,8 +1,8 @@
 import { Plus, X, Palette, Check } from 'lucide-react';
 import React, { useState } from 'react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Badge } from '@/components/ui/badge';
 
 export interface AttributeItem {
     name: string;
@@ -71,9 +71,13 @@ export function AttributeManager({ attributes, onChange, productType }: Attribut
 
     const handleAddValue = (index: number, val: string) => {
         const trimmed = val.trim();
-        if (!trimmed) return;
+
+        if (!trimmed) {
+            return;
+        }
 
         const updated = [...attributes];
+
         if (isSimple) {
             updated[index].values = [trimmed];
         } else {
@@ -81,6 +85,7 @@ export function AttributeManager({ attributes, onChange, productType }: Attribut
                 updated[index].values = [...updated[index].values, trimmed];
             }
         }
+
         onChange(updated);
 
         setNewValueInputs((prev) => ({ ...prev, [index]: '' }));
@@ -96,8 +101,15 @@ export function AttributeManager({ attributes, onChange, productType }: Attribut
         const found = PRESET_COLORS.find(
             (c) => c.name.toLowerCase() === valueName.trim().toLowerCase()
         );
-        if (found) return found.hex;
-        if (/^#([0-9A-F]{3}){1,2}$/i.test(valueName.trim())) return valueName.trim();
+
+        if (found) {
+            return found.hex;
+        }
+
+        if (/^#([0-9A-F]{3}){1,2}$/i.test(valueName.trim())) {
+            return valueName.trim();
+        }
+
         return null;
     };
 
@@ -322,6 +334,7 @@ export function AttributeManager({ attributes, onChange, productType }: Attribut
                                                                     ...prev,
                                                                     [attrIdx]: color.hex,
                                                                 }));
+
                                                                 if (isSelected) {
                                                                     handleRemoveValue(
                                                                         attrIdx,

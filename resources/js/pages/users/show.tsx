@@ -1,39 +1,11 @@
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
-import {
-  ArrowLeft,
-  Award,
-  Calendar,
-  CheckCircle2,
-  Download,
-  Edit3,
-  ExternalLink,
-  Flame,
-  Footprints,
-  Mail,
-  MapPin,
-  Phone,
-  Scale,
-  ShieldCheck,
-  Trophy,
-  Trash2,
-  Upload,
-  User as UserIcon,
-  X,
-  XCircle,
-} from 'lucide-react';
+import { ArrowLeft, Award, Calendar, CheckCircle2, Download, Edit3, Flame, Footprints, Mail, MapPin, Phone, Scale, ShieldCheck, Trophy, Trash2, Upload, User as UserIcon, X, XCircle } from 'lucide-react';
 import { useCallback, useRef, useState } from 'react';
 import type { DragEvent, FormEvent } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import AdminLayout from '@/layouts/AdminLayout';
 
@@ -145,7 +117,10 @@ const raceStatusStyles: Record<string, string> = {
 };
 
 const formatDate = (dateString: string | null): string => {
-  if (!dateString) return '—';
+  if (!dateString) {
+    return '—';
+  }
+
   return new Intl.DateTimeFormat('en-US', {
     month: 'short',
     day: 'numeric',
@@ -154,19 +129,28 @@ const formatDate = (dateString: string | null): string => {
 };
 
 const formatSeconds = (seconds: number | null): string => {
-  if (!seconds) return '—';
+  if (!seconds) {
+    return '—';
+  }
+
   const h = Math.floor(seconds / 3600);
   const m = Math.floor((seconds % 3600) / 60);
   const s = seconds % 60;
+
   return [h, m, s].map((v) => String(v).padStart(2, '0')).join(':');
 };
 
 const formatDistance = (meters: string | number | null | undefined): string => {
-  if (!meters) return '—';
+  if (!meters) {
+    return '—';
+  }
+
   const num = Number(meters);
+
   if (num >= 1000) {
     return `${(num / 1000).toFixed(num % 1000 === 0 ? 0 : 1)} KM`;
   }
+
   return `${num} M`;
 };
 
@@ -206,21 +190,29 @@ export default function UsersShow() {
     remove_avatar: false,
   });
 
+  const { setData: setEditData } = editForm;
+
   const handleAvatarFile = useCallback((file: File) => {
-    if (!file.type.startsWith('image/')) return;
-    editForm.setData('avatar', file);
-    editForm.setData('remove_avatar', false);
+    if (!file.type.startsWith('image/')) {
+      return;
+    }
+
+    setEditData('avatar', file);
+    setEditData('remove_avatar', false);
     const reader = new FileReader();
     reader.onload = (e) => setAvatarPreview(e.target?.result as string);
     reader.readAsDataURL(file);
-  }, []);
+  }, [setEditData]);
 
   const handleDrop = useCallback(
     (e: DragEvent<HTMLDivElement>) => {
       e.preventDefault();
       setIsDragging(false);
       const file = e.dataTransfer.files?.[0];
-      if (file) handleAvatarFile(file);
+
+      if (file) {
+        handleAvatarFile(file);
+      }
     },
     [handleAvatarFile],
   );
@@ -900,7 +892,10 @@ export default function UsersShow() {
                     className="hidden"
                     onChange={(e) => {
                       const f = e.target.files?.[0];
-                      if (f) handleAvatarFile(f);
+
+                      if (f) {
+                        handleAvatarFile(f);
+                      }
                     }}
                   />
                 </div>

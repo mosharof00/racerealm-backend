@@ -78,7 +78,10 @@ type PageProps = {
 };
 
 const formatDate = (dateString: string | null): string => {
-  if (!dateString) return '—';
+  if (!dateString) {
+    return '—';
+  }
+
   return new Intl.DateTimeFormat('en-US', {
     month: 'short',
     day: 'numeric',
@@ -101,6 +104,7 @@ export default function WithdrawalsIndex() {
   useEffect(() => {
     if (isInitialMount.current) {
       isInitialMount.current = false;
+
       return;
     }
 
@@ -116,19 +120,9 @@ export default function WithdrawalsIndex() {
     }, 300);
 
     return () => clearTimeout(timer);
-  }, [search]);
+  }, [search, selectedStatus]);
 
-  const handleFilterChange = (status: string) => {
-    setSelectedStatus(status);
-    router.get(
-      '/withdrawals',
-      {
-        status: status === 'all' ? undefined : status,
-        search: search.trim() ? search.trim() : undefined,
-      },
-      { preserveState: true, replace: true }
-    );
-  };
+
 
   return (
     <AdminLayout>
@@ -162,12 +156,13 @@ export default function WithdrawalsIndex() {
               { key: 'rejected', label: 'Rejected', count: counts?.rejected ?? 0 },
             ].map((tab) => {
               const isActive = selectedStatus === tab.key;
+
               return (
                 <Button
                   key={tab.key}
                   variant={isActive ? 'default' : 'outline'}
                   size="sm"
-                  onClick={() => handleFilterChange(tab.key)}
+                  onClick={() => setSelectedStatus(tab.key)}
                   className="gap-2 font-medium"
                 >
                   {tab.label}

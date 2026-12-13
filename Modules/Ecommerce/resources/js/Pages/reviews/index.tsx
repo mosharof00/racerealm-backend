@@ -1,3 +1,6 @@
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import AdminLayout from '@/layouts/AdminLayout';
 import { Head, router } from '@inertiajs/react';
 import {
     CheckCircle2,
@@ -5,10 +8,7 @@ import {
     XCircle,
 } from 'lucide-react';
 import React, { useState } from 'react';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
 
-import AdminLayout from '@/layouts/AdminLayout';
 
 interface User {
     id: number;

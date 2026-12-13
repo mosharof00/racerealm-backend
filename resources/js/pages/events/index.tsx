@@ -1,19 +1,12 @@
-import { Deferred, Head, router, usePage, Link } from '@inertiajs/react';
-import { Ticket, Search, X, Check, PenSquare } from 'lucide-react';
+import { Deferred, Head, usePage, Link } from '@inertiajs/react';
+import { Ticket, X } from 'lucide-react';
 import { useState } from 'react';
-import type { FormEvent } from 'react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+
 import { Badge } from '@/components/ui/badge';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
-import { Label } from '@/components/ui/label';
+import { Button } from '@/components/ui/button';
+
+
+
 import AdminLayout from '@/layouts/AdminLayout';
 
 type EventTicket = {
@@ -56,7 +49,10 @@ type PageProps = {
 };
 
 const formatDate = (dateString: string | null): string => {
-  if (!dateString) return '—';
+  if (!dateString) {
+    return '—';
+  }
+
   return new Intl.DateTimeFormat('en-US', {
     month: 'short',
     day: 'numeric',

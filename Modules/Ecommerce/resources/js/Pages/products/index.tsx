@@ -1,12 +1,3 @@
-import { Head, Link, router } from '@inertiajs/react';
-import {
-    Edit,
-    Package,
-    Plus,
-    Search,
-    Trash2,
-} from 'lucide-react';
-import React, { useState, useEffect, useRef } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -20,6 +11,15 @@ import {
 import { Input } from '@/components/ui/input';
 
 import AdminLayout from '@/layouts/AdminLayout';
+import { Head, Link, router } from '@inertiajs/react';
+import {
+    Edit,
+    Package,
+    Plus,
+    Search,
+    Trash2,
+} from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
 
 interface Category {
     id: number;
@@ -75,6 +75,7 @@ export default function ProductsIndex({ products, categories, filters, lowStockT
     useEffect(() => {
         if (isFirstRender.current) {
             isFirstRender.current = false;
+
             return;
         }
 
@@ -94,7 +95,10 @@ export default function ProductsIndex({ products, categories, filters, lowStockT
     };
 
     const handleDelete = () => {
-        if (!deletingProduct) return;
+        if (!deletingProduct) {
+            return;
+        }
+
         router.delete(`/ecommerce/products/${deletingProduct.id}`, {
             onSuccess: () => setDeletingProduct(null),
         });

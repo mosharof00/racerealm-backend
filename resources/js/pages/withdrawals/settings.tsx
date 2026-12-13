@@ -1,31 +1,11 @@
 import { Head, router, usePage } from '@inertiajs/react';
-import {
-  Coins,
-  Plus,
-  Trash2,
-  Save,
-  CheckCircle2,
-  Sparkles,
-  Sliders,
-  FileText,
-  DollarSign,
-  Info,
-} from 'lucide-react';
+import { Coins, Plus, Trash2, Save, CheckCircle2, Sliders, FileText, DollarSign } from 'lucide-react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
 import AdminLayout from '@/layouts/AdminLayout';
 
 type PageProps = {
@@ -66,7 +46,10 @@ export default function WithdrawSettings() {
   };
 
   const handleRemoveGuideline = (index: number) => {
-    if (guidelines.length <= 1) return;
+    if (guidelines.length <= 1) {
+      return;
+    }
+
     setGuidelines(guidelines.filter((_, i) => i !== index));
   };
 
@@ -78,10 +61,15 @@ export default function WithdrawSettings() {
 
   const handleOpenConfirm = (e: FormEvent) => {
     e.preventDefault();
+
     if (activeTab === 'guidelines') {
       const valid = guidelines.some((g) => g.trim() !== '');
-      if (!valid) return;
+
+      if (!valid) {
+        return;
+      }
     }
+
     setIsConfirmOpen(true);
   };
 

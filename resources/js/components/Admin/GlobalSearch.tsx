@@ -2,10 +2,10 @@ import { router, usePage } from '@inertiajs/react';
 import { Search } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { cn, toUrl } from '@/lib/utils';
 import { globalSearchSections } from '@/Config/admin/search-items';
 import type { GlobalSearchItem } from '@/Config/admin/search-items';
 import { getThemeConfig } from '@/Config/theme';
+import { cn, toUrl } from '@/lib/utils';
 
 const isTypingElement = (target: EventTarget | null): boolean => {
     if (!(target instanceof HTMLElement)) {
@@ -152,12 +152,12 @@ export default function GlobalSearch() {
             const target = event.target;
 
             if (!(target instanceof Node)) {
-return;
-}
+                return;
+            }
 
             if (!containerRef.current?.contains(target)) {
-setIsOpen(false);
-}
+                setIsOpen(false);
+            }
         };
 
         const handleShortcut = (event: KeyboardEvent): void => {
@@ -165,12 +165,12 @@ setIsOpen(false);
             const pressedCommandPalette = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k';
 
             if (!pressedSlash && !pressedCommandPalette) {
-return;
-}
+                return;
+            }
 
             if (pressedSlash && isTypingElement(event.target)) {
-return;
-}
+                return;
+            }
 
             event.preventDefault();
             inputRef.current?.focus();

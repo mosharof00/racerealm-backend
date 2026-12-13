@@ -10,6 +10,7 @@ interface ErrorProps {
 export default function ErrorPage({ status }: ErrorProps) {
     const errorDetails = (code: number | string) => {
         const statusCode = Number(code);
+
         switch (statusCode) {
             case 401:
                 return {

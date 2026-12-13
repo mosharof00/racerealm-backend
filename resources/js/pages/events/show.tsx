@@ -1,14 +1,10 @@
 import { Head, router, usePage, useForm, Link } from '@inertiajs/react';
-import { 
-  ArrowLeft, Check, Ticket, Star, Power, PowerOff, Trash2, 
-  MapPin, Calendar, Navigation, Image as ImageIcon,
-  ShieldAlert, Building2, Layers, AlignLeft, LayoutList, Bell, Repeat, Users
-} from 'lucide-react';
+import { ArrowLeft, Check, Ticket, Star, Power, PowerOff, Trash2, MapPin, Calendar, Image as ImageIcon, ShieldAlert, Building2, Layers, AlignLeft, LayoutList, Bell, Repeat } from 'lucide-react';
 import type { FormEvent } from 'react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Badge } from '@/components/ui/badge';
 import AdminLayout from '@/layouts/AdminLayout';
 
 type EventTicket = {
@@ -77,7 +73,10 @@ type PageProps = {
 };
 
 const formatDate = (dateString: string | null): string => {
-  if (!dateString) return '—';
+  if (!dateString) {
+    return '—';
+  }
+
   return new Intl.DateTimeFormat('en-US', {
     month: 'long',
     day: 'numeric',

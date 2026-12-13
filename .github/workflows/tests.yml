@@ -47,5 +47,8 @@ jobs:
       - name: Check admin types
         run: npm run types:check
 
+      - name: Lint admin source
+        run: npm run lint:check
+
       - name: Tests
         run: ./vendor/bin/pest

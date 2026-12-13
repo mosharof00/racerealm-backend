@@ -1,22 +1,12 @@
 import { router } from '@inertiajs/react';
-import { Image as ImageIcon, Save, Trash2 } from 'lucide-react';
+import { Save, Trash2 } from 'lucide-react';
 import React, { useState } from 'react';
+import type { AttributeItem } from '@/components/AttributeManager';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { AttributeItem } from '@/components/AttributeManager';
-import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogCancel,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogTitle,
-    AlertDialogTrigger,
-} from '@/components/ui/alert-dialog';
 
 export interface ProductVariation {
     id: number;
@@ -54,28 +44,39 @@ export function VariationCard({ variation, availableAttributes, allVariations }:
     const [manageStock, setManageStock] = useState(variation.manage_stock ?? true);
     const [stockQuantity, setStockQuantity] = useState(String(variation.stock_quantity ?? 0));
     const [stockStatus, setStockStatus] = useState(variation.stock_status || 'in_stock');
-    const [imageFile, setImageFile] = useState<File | null>(null);
-    const [imagePreview, setImagePreview] = useState<string | null>(variation.image_full_url || variation.image_url || null);
     const [isSaving, setIsSaving] = useState(false);
 
     const isDuplicate = React.useMemo(() => {
-        if (!allVariations || Object.keys(attributeValues).length === 0) return false;
+        if (!allVariations || Object.keys(attributeValues).length === 0) {
+            return false;
+        }
 
         const currentClean: Record<string, string> = {};
         Object.entries(attributeValues).forEach(([k, v]) => {
-            if (v && v.trim() !== '') currentClean[k.toLowerCase()] = v.trim().toLowerCase();
+            if (v && v.trim() !== '') {
+                currentClean[k.toLowerCase()] = v.trim().toLowerCase();
+            }
         });
 
-        if (Object.keys(currentClean).length === 0) return false;
+        if (Object.keys(currentClean).length === 0) {
+            return false;
+        }
 
         return allVariations.some((other) => {
-            if (other.id === variation.id) return false;
+            if (other.id === variation.id) {
+                return false;
+            }
+
             const otherClean: Record<string, string> = {};
             Object.entries(other.attribute_values || {}).forEach(([k, v]) => {
-                if (v && String(v).trim() !== '') otherClean[k.toLowerCase()] = String(v).trim().toLowerCase();
+                if (v && String(v).trim() !== '') {
+                    otherClean[k.toLowerCase()] = String(v).trim().toLowerCase();
+                }
             });
 
-            if (Object.keys(otherClean).length !== Object.keys(currentClean).length) return false;
+            if (Object.keys(otherClean).length !== Object.keys(currentClean).length) {
+                return false;
+            }
 
             return Object.keys(currentClean).every(
                 (k) => otherClean[k] && otherClean[k] === currentClean[k]
@@ -90,34 +91,45 @@ export function VariationCard({ variation, availableAttributes, allVariations }:
         }));
     };
 
-    const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-        if (e.target.files && e.target.files[0]) {
-            const file = e.target.files[0];
-            setImageFile(file);
-            setImagePreview(URL.createObjectURL(file));
-        }
-    };
-
     const handleSave = () => {
         if (isDuplicate) {
             alert('A variation with these exact attribute values already exists. Each variation must have a unique combination.');
+
             return;
         }
 
         setIsSaving(true);
         const formData = new FormData();
         formData.append('regular_price', regularPrice);
-        if (salePrice) formData.append('sale_price', salePrice);
-        if (sku) formData.append('sku', sku);
-        if (weight) formData.append('weight', weight);
-        if (length) formData.append('length', length);
-        if (width) formData.append('width', width);
-        if (height) formData.append('height', height);
+
+        if (salePrice) {
+            formData.append('sale_price', salePrice);
+        }
+
+        if (sku) {
+            formData.append('sku', sku);
+        }
+
+        if (weight) {
+            formData.append('weight', weight);
+        }
+
+        if (length) {
+            formData.append('length', length);
+        }
+
+        if (width) {
+            formData.append('width', width);
+        }
+
+        if (height) {
+            formData.append('height', height);
+        }
+
         formData.append('manage_stock', manageStock ? '1' : '0');
         formData.append('stock_quantity', stockQuantity);
         formData.append('stock_status', stockStatus);
         formData.append('attribute_values', JSON.stringify(attributeValues));
-        if (imageFile) formData.append('image', imageFile);
 
         router.post(`/ecommerce/variations/${variation.id}`, formData, {
             onFinish: () => setIsSaving(false),
@@ -136,7 +148,7 @@ export function VariationCard({ variation, availableAttributes, allVariations }:
     };
 
     const titleStr = Object.entries(attributeValues || {})
-        .filter(([_, v]) => Boolean(v))
+        .filter(([, value]) => Boolean(value))
         .map(([k, v]) => `${k}: ${v}`)
         .join(' / ');
 
@@ -150,6 +162,7 @@ export function VariationCard({ variation, availableAttributes, allVariations }:
                             .filter((attr) => attr.name.trim() !== '')
                             .map((attr) => {
                                 const currentVal = attributeValues[attr.name] || '';
+
                                 return (
                                     <div key={attr.name} className="flex items-center gap-1.5">
                                         <span className="text-xs font-semibold capitalize text-slate-700 dark:text-slate-300">

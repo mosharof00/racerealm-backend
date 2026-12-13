@@ -1,21 +1,14 @@
-import { Head, router, useForm, usePage } from '@inertiajs/react';
-import type { InertiaFormProps } from '@inertiajs/react';
-import { Coins, Edit3, Plus, Save, Settings, Trash2, Trophy, Truck, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import type { FormEvent } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-} from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import AdminLayout from '@/layouts/AdminLayout';
+import type { InertiaFormProps } from '@inertiajs/react';
+import { Head, router, useForm, usePage } from '@inertiajs/react';
+import { Coins, Edit3, Plus, Save, Settings, Trash2, Trophy, X } from 'lucide-react';
+import type { FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 
 type PointsConfig = {
     points_per_dollar: number;
@@ -190,9 +183,11 @@ export default function ShopSettingsIndex() {
 
     const submitEditTier = (e: FormEvent<HTMLFormElement>) => {
         e.preventDefault();
+
         if (!activeTier) {
             return;
         }
+
         tierForm.patch(routes.updateTier(activeTier.id), {
             preserveScroll: true,
             onSuccess: closeDialog,
@@ -203,6 +198,7 @@ export default function ShopSettingsIndex() {
         if (!activeTier) {
             return;
         }
+
         router.delete(routes.destroyTier(activeTier.id), {
             preserveScroll: true,
             onSuccess: closeDialog,
@@ -573,7 +569,11 @@ export default function ShopSettingsIndex() {
             </div>
 
             {/* Create Tier Dialog */}
-            <Dialog open={dialogMode === 'create'} onOpenChange={(open) => { if (!open) { closeDialog(); } }}>
+            <Dialog open={dialogMode === 'create'} onOpenChange={(open) => {
+                if (!open) {
+                    closeDialog();
+                }
+            }}>
                 <DialogContent className="sm:max-w-lg">
                     <DialogHeader>
                         <DialogTitle>Add Reward Tier</DialogTitle>
@@ -596,7 +596,11 @@ export default function ShopSettingsIndex() {
             </Dialog>
 
             {/* Edit Tier Dialog */}
-            <Dialog open={dialogMode === 'edit'} onOpenChange={(open) => { if (!open) { closeDialog(); } }}>
+            <Dialog open={dialogMode === 'edit'} onOpenChange={(open) => {
+                if (!open) {
+                    closeDialog();
+                }
+            }}>
                 <DialogContent className="sm:max-w-lg">
                     <DialogHeader>
                         <DialogTitle>Edit Reward Tier</DialogTitle>
@@ -623,7 +627,11 @@ export default function ShopSettingsIndex() {
             </Dialog>
 
             {/* Delete Tier Dialog */}
-            <Dialog open={dialogMode === 'delete'} onOpenChange={(open) => { if (!open) { closeDialog(); } }}>
+            <Dialog open={dialogMode === 'delete'} onOpenChange={(open) => {
+                if (!open) {
+                    closeDialog();
+                }
+            }}>
                 <DialogContent className="sm:max-w-md">
                     <DialogHeader>
                         <DialogTitle>Delete Reward Tier</DialogTitle>
@@ -651,7 +659,11 @@ export default function ShopSettingsIndex() {
             </Dialog>
 
             {/* Confirm Points Config Dialog */}
-            <Dialog open={dialogMode === 'confirm-points'} onOpenChange={(open) => { if (!open) { closeDialog(); } }}>
+            <Dialog open={dialogMode === 'confirm-points'} onOpenChange={(open) => {
+                if (!open) {
+                    closeDialog();
+                }
+            }}>
                 <DialogContent className="sm:max-w-md">
                     <DialogHeader>
                         <DialogTitle>Confirm Points Configuration Update</DialogTitle>
@@ -671,7 +683,11 @@ export default function ShopSettingsIndex() {
             </Dialog>
 
             {/* Confirm Delivery Config Dialog */}
-            <Dialog open={dialogMode === 'confirm-delivery'} onOpenChange={(open) => { if (!open) { closeDialog(); } }}>
+            <Dialog open={dialogMode === 'confirm-delivery'} onOpenChange={(open) => {
+                if (!open) {
+                    closeDialog();
+                }
+            }}>
                 <DialogContent className="sm:max-w-md">
                     <DialogHeader>
                         <DialogTitle>Confirm Delivery Configuration Update</DialogTitle>

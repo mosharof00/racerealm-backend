@@ -1,24 +1,5 @@
 import type { InertiaLinkProps } from '@inertiajs/react';
-import {
-    ClipboardList,
-    Coins,
-    FileText,
-    FolderTree,
-    Globe,
-    LifeBuoy,
-    Mail,
-    Package,
-    Scale,
-    Settings,
-    ShoppingBag,
-    Star,
-    Tag,
-    Ticket,
-    Trophy,
-    User,
-    Users,
-    WrenchIcon,
-} from 'lucide-react';
+import { ClipboardList, Coins, FileText, FolderTree, Globe, LifeBuoy, Mail, Package, Scale, Settings, ShoppingBag, Ticket, User, Users, WrenchIcon } from 'lucide-react';
 import type { ComponentType, SVGProps } from 'react';
 import { toUrl } from '@/lib/utils';
 import { dashboard } from '@/routes';

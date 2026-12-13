@@ -1,3 +1,17 @@
+import {
+    AlertDialog,
+    AlertDialogAction,
+    AlertDialogCancel,
+    AlertDialogContent,
+    AlertDialogDescription,
+    AlertDialogFooter,
+    AlertDialogHeader,
+    AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+
+import AdminLayout from '@/layouts/AdminLayout';
 import { Head, Link, router } from '@inertiajs/react';
 import {
     AlertCircle,
@@ -14,20 +28,6 @@ import {
     User as UserIcon,
 } from 'lucide-react';
 import React, { useState } from 'react';
-import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogCancel,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
-import { Badge } from '@/components/ui/badge';
-import { Button } from '@/components/ui/button';
-
-import AdminLayout from '@/layouts/AdminLayout';
 
 interface User {
     id: number;
@@ -87,8 +87,12 @@ export default function ShowOrder({ order }: Props) {
     const [copiedField, setCopiedField] = useState<string | null>(null);
 
     const extractTokenFromNote = (note: string | null | undefined, pattern: RegExp): string | null => {
-        if (!note) return null;
+        if (!note) {
+            return null;
+        }
+
         const match = note.match(pattern);
+
         return match ? match[1] : null;
     };
 
@@ -99,10 +103,14 @@ export default function ShowOrder({ order }: Props) {
     const isStripePayment = order.payment_method === 'stripe' || Boolean(stripeTransactionId) || Boolean(stripeCheckoutToken);
 
     const getStripeDashboardUrl = (txnId?: string | null) => {
-        if (!txnId) return 'https://dashboard.stripe.com/payments';
+        if (!txnId) {
+            return 'https://dashboard.stripe.com/payments';
+        }
+
         if (txnId.startsWith('cs_')) {
             return `https://dashboard.stripe.com/checkout/sessions/${txnId}`;
         }
+
         return `https://dashboard.stripe.com/payments/${txnId}`;
     };
 
@@ -115,7 +123,10 @@ export default function ShowOrder({ order }: Props) {
     };
 
     const handleInitiateStatusChange = (newStatus: string) => {
-        if (newStatus === order.status) return;
+        if (newStatus === order.status) {
+            return;
+        }
+
         const isDangerous = ['cancelled', 'refunded'].includes(newStatus);
         setPendingChange({
             type: 'order_status',
@@ -129,7 +140,11 @@ export default function ShowOrder({ order }: Props) {
 
     const handleInitiatePaymentStatusChange = (newPaymentStatus: string) => {
         const current = order.payment_status || 'unpaid';
-        if (newPaymentStatus === current) return;
+
+        if (newPaymentStatus === current) {
+            return;
+        }
+
         const isDangerous = ['failed', 'refunded'].includes(newPaymentStatus);
         setPendingChange({
             type: 'payment_status',
@@ -142,7 +157,9 @@ export default function ShowOrder({ order }: Props) {
     };
 
     const handleConfirmChange = () => {
-        if (!pendingChange) return;
+        if (!pendingChange) {
+            return;
+        }
 
         if (pendingChange.type === 'order_status') {
             router.patch(
@@ -605,7 +622,11 @@ export default function ShowOrder({ order }: Props) {
                 </div>
 
                 {/* Status Change Confirmation Modal */}
-                <AlertDialog open={!!pendingChange} onOpenChange={(open) => { if (!open) setPendingChange(null); }}>
+                <AlertDialog open={!!pendingChange} onOpenChange={(open) => {
+                    if (!open) {
+                        setPendingChange(null);
+                    }
+                }}>
                     <AlertDialogContent className="max-w-md border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 shadow-xl">
                         <AlertDialogHeader>
                             <AlertDialogTitle className="flex items-center gap-2.5 text-lg font-bold text-slate-900 dark:text-slate-100">

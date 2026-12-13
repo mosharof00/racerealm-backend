@@ -1,31 +1,8 @@
 import { Head, Link, router, usePage } from '@inertiajs/react';
-import {
-  ArrowLeft,
-  Building2,
-  CheckCircle2,
-  Clock,
-  Coins,
-  CreditCard,
-  DollarSign,
-  FileText,
-  Mail,
-  RefreshCw,
-  ShieldCheck,
-  User,
-  XCircle,
-} from 'lucide-react';
+import { ArrowLeft, Building2, CheckCircle2, CreditCard, Mail, RefreshCw, XCircle } from 'lucide-react';
 import { useState } from 'react';
-import type { FormEvent } from 'react';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
@@ -87,7 +64,10 @@ type PageProps = {
 };
 
 const formatDate = (dateString: string | null): string => {
-  if (!dateString) return '—';
+  if (!dateString) {
+    return '—';
+  }
+
   return new Intl.DateTimeFormat('en-US', {
     month: 'short',
     day: 'numeric',
@@ -112,7 +92,10 @@ export default function WithdrawalShow() {
   };
 
   const handleConfirmSubmit = () => {
-    if (!targetStatus) return;
+    if (!targetStatus) {
+      return;
+    }
+
     setIsSubmitting(true);
     setIsConfirmOpen(false);
 

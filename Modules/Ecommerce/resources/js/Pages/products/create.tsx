@@ -1,28 +1,16 @@
-import { Head, Link, useForm, router, usePage } from '@inertiajs/react';
-import {
-    ArrowLeft,
-    Box,
-    FileText,
-    Info,
-    Layers,
-    Save,
-    Search,
-    Sparkles,
-    Trash2,
-    UploadCloud,
-    X,
-    ImagePlus,
-} from 'lucide-react';
-import React, { useEffect, useMemo, useState } from 'react';
+import type { AttributeItem } from '@/components/AttributeManager';
+import { AttributeManager } from '@/components/AttributeManager';
+import { ImageDropzone } from '@/components/ImageDropzone';
+import InputError from '@/components/input-error';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
-import InputError from '@/components/input-error';
-import { AttributeItem, AttributeManager } from '@/components/AttributeManager';
-import { ImageDropzone } from '@/components/ImageDropzone';
 import AdminLayout from '@/layouts/AdminLayout';
+import { Head, Link, useForm, router, usePage } from '@inertiajs/react';
+import { ArrowLeft, Box, FileText, Info, Layers, Save, Search, Sparkles, Trash2, UploadCloud, X } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
 
 interface Category {
     id: number;
@@ -62,17 +50,21 @@ function generateVariationCombinations(attributes: AttributeItem[]): Record<stri
         (a) => a.name.trim() !== '' && a.values.length > 0 && (a.used_for_variations ?? true)
     );
 
-    if (activeAttrs.length === 0) return [];
+    if (activeAttrs.length === 0) {
+        return [];
+    }
 
     let combinations: Record<string, string>[] = [{}];
 
     for (const attr of activeAttrs) {
         const next: Record<string, string>[] = [];
+
         for (const combo of combinations) {
             for (const val of attr.values) {
                 next.push({ ...combo, [attr.name.trim()]: val });
             }
         }
+
         combinations = next;
     }
 
@@ -101,9 +93,19 @@ export default function CreateProduct({ categories, tags, pointsPerDollar = 10, 
         const list: { key: TabKey; label: string; icon: React.ReactNode }[] = [
             { key: 'general', label: 'General', icon: <FileText className="h-4 w-4" /> },
         ];
-        if (showInventory) list.push({ key: 'inventory', label: 'Inventory & Shipping', icon: <Box className="h-4 w-4" /> });
-        if (showVariations) list.push({ key: 'variations', label: 'Attributes & Variations', icon: <Layers className="h-4 w-4" /> });
-        if (showSeo) list.push({ key: 'seo', label: 'SEO', icon: <Search className="h-4 w-4" /> });
+
+        if (showInventory) {
+            list.push({ key: 'inventory', label: 'Inventory & Shipping', icon: <Box className="h-4 w-4" /> });
+        }
+
+        if (showVariations) {
+            list.push({ key: 'variations', label: 'Attributes & Variations', icon: <Layers className="h-4 w-4" /> });
+        }
+
+        if (showSeo) {
+            list.push({ key: 'seo', label: 'SEO', icon: <Search className="h-4 w-4" /> });
+        }
+
         return list;
     }, [showInventory, showVariations, showSeo]);
 
@@ -116,7 +118,10 @@ export default function CreateProduct({ categories, tags, pointsPerDollar = 10, 
     const [isCreatingTag, setIsCreatingTag] = useState(false);
 
     const handleCreateTag = () => {
-        if (!tagSearch.trim() || isCreatingTag) return;
+        if (!tagSearch.trim() || isCreatingTag) {
+            return;
+        }
+
         setIsCreatingTag(true);
         const nameToCreate = tagSearch.trim();
         router.post(
@@ -130,6 +135,7 @@ export default function CreateProduct({ categories, tags, pointsPerDollar = 10, 
                     setIsCreatingTag(false);
                     const newTags = page.props.tags as Tag[];
                     const justCreated = newTags.find((t) => t.name.toLowerCase() === nameToCreate.toLowerCase());
+
                     if (justCreated && !form.data.tag_ids.includes(justCreated.id)) {
                         form.setData('tag_ids', [...form.data.tag_ids, justCreated.id]);
                     }
@@ -180,9 +186,9 @@ export default function CreateProduct({ categories, tags, pointsPerDollar = 10, 
         },
     });
 
-    // Keep the variation matrix in sync with the attributes list.
-    useEffect(() => {
-        const combos = generateVariationCombinations(attributesList);
+    const handleAttributesChange = (attributes: AttributeItem[]) => {
+        setAttributesList(attributes);
+        const combos = generateVariationCombinations(attributes);
         setVariationsData((prev) => {
             return combos.map((combo, idx) => {
                 const key = Object.entries(combo)
@@ -190,6 +196,7 @@ export default function CreateProduct({ categories, tags, pointsPerDollar = 10, 
                     .join('|');
 
                 const existing = prev.find((item) => item.key === key);
+
                 if (existing) {
                     return existing;
                 }
@@ -213,12 +220,13 @@ export default function CreateProduct({ categories, tags, pointsPerDollar = 10, 
                 };
             });
         });
-    }, [attributesList, form.data.regular_price, form.data.sku, form.data.weight, form.data.manage_stock, form.data.stock_quantity]);
+    };
 
     const handleUpdateVariationItem = (index: number, field: keyof LocalVariationItem, val: any) => {
         setVariationsData((prev) => {
             const updated = [...prev];
             updated[index] = { ...updated[index], [field]: val };
+
             return updated;
         });
     };
@@ -229,6 +237,7 @@ export default function CreateProduct({ categories, tags, pointsPerDollar = 10, 
 
     const handleTagToggle = (tagId: number) => {
         const current = form.data.tag_ids as number[];
+
         if (current.includes(tagId)) {
             form.setData('tag_ids', current.filter((id) => id !== tagId));
         } else {
@@ -243,6 +252,7 @@ export default function CreateProduct({ categories, tags, pointsPerDollar = 10, 
             setGalleryFiles(merged);
             form.setData('gallery_images', merged);
         }
+
         e.target.value = '';
     };
 
@@ -630,7 +640,7 @@ export default function CreateProduct({ categories, tags, pointsPerDollar = 10, 
                             <div className="space-y-6">
                                 {showAttributes && (
                                     <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-                                        <AttributeManager attributes={attributesList} onChange={setAttributesList} productType={form.data.type} />
+                                        <AttributeManager attributes={attributesList} onChange={handleAttributesChange} productType={form.data.type} />
                                     </div>
                                 )}
 
@@ -871,10 +881,12 @@ export default function CreateProduct({ categories, tags, pointsPerDollar = 10, 
                                                 if (e.key === 'Enter') {
                                                     e.preventDefault();
                                                     const exactMatch = tags.find(t => t.name.toLowerCase() === tagSearch.trim().toLowerCase());
+
                                                     if (exactMatch) {
                                                         if (!(form.data.tag_ids as number[]).includes(exactMatch.id)) {
                                                             handleTagToggle(exactMatch.id);
                                                         }
+
                                                         setTagSearch('');
                                                     } else {
                                                         handleCreateTag();
@@ -889,10 +901,12 @@ export default function CreateProduct({ categories, tags, pointsPerDollar = 10, 
                                             disabled={isCreatingTag || !tagSearch.trim()}
                                             onClick={() => {
                                                 const exactMatch = tags.find(t => t.name.toLowerCase() === tagSearch.trim().toLowerCase());
+
                                                 if (exactMatch) {
                                                     if (!(form.data.tag_ids as number[]).includes(exactMatch.id)) {
                                                         handleTagToggle(exactMatch.id);
                                                     }
+
                                                     setTagSearch('');
                                                 } else {
                                                     handleCreateTag();
@@ -906,6 +920,7 @@ export default function CreateProduct({ categories, tags, pointsPerDollar = 10, 
                                         <div className="flex flex-wrap gap-2 max-h-36 overflow-y-auto">
                                             {tags.filter(t => t.name.toLowerCase().includes(tagSearch.toLowerCase())).map((t) => {
                                                 const isSelected = (form.data.tag_ids as number[]).includes(t.id);
+
                                                 return (
                                                     <button key={t.id} type="button" onClick={() => handleTagToggle(t.id)} className={'rounded-lg px-2.5 py-1 text-xs font-medium transition-all ' + (isSelected ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400')}>
                                                         {t.name}

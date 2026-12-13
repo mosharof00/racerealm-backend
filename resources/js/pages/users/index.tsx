@@ -75,6 +75,7 @@ export default function UsersIndex() {
   useEffect(() => {
     if (isFirstRender.current) {
       isFirstRender.current = false;
+
       return;
     }
 

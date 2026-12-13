@@ -1,16 +1,11 @@
-import { Head, Link, router } from '@inertiajs/react';
-import {
-    Eye,
-    PackageCheck,
-    Search,
-    ShoppingBag,
-} from 'lucide-react';
-import React, { useState, useEffect, useRef } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 
 import AdminLayout from '@/layouts/AdminLayout';
+import { Head, Link, router } from '@inertiajs/react';
+import { Eye, Search, ShoppingBag } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
 
 interface User {
     id: number;
@@ -65,6 +60,7 @@ export default function OrdersIndex({ orders, filters }: Props) {
     useEffect(() => {
         if (isFirstRender.current) {
             isFirstRender.current = false;
+
             return;
         }
 

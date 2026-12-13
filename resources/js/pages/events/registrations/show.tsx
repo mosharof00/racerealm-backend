@@ -1,32 +1,7 @@
 import { Head, Link, router } from '@inertiajs/react';
-import {
-    AlertCircle,
-    AlertTriangle,
-    ArrowLeft,
-    Calendar,
-    CheckCircle2,
-    Clock,
-    CreditCard,
-    ExternalLink,
-    FileText,
-    Hash,
-    MapPin,
-    Tag,
-    Ticket,
-    Trash2,
-    User as UserIcon,
-} from 'lucide-react';
+import { AlertCircle, AlertTriangle, ArrowLeft, Calendar, CheckCircle2, Clock, CreditCard, FileText, MapPin, Tag, Ticket, Trash2 } from 'lucide-react';
 import React, { useState } from 'react';
-import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogCancel,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -180,9 +155,19 @@ export default function EventRegistrationShow({ registration }: Props) {
         .sort(([keyA], [keyB]) => {
             const indexA = priorityOrder.indexOf(keyA.toLowerCase());
             const indexB = priorityOrder.indexOf(keyB.toLowerCase());
-            if (indexA !== -1 && indexB !== -1) return indexA - indexB;
-            if (indexA !== -1) return -1;
-            if (indexB !== -1) return 1;
+
+            if (indexA !== -1 && indexB !== -1) {
+                return indexA - indexB;
+            }
+
+            if (indexA !== -1) {
+                return -1;
+            }
+
+            if (indexB !== -1) {
+                return 1;
+            }
+
             return keyA.localeCompare(keyB);
         });
 
@@ -217,7 +202,9 @@ export default function EventRegistrationShow({ registration }: Props) {
 
     // Status Change Handler
     const handleInitiateStatusChange = (newStatus: string) => {
-        if (newStatus === registration.race_status) return;
+        if (newStatus === registration.race_status) {
+            return;
+        }
 
         const isDangerous = ['dns', 'dnf', 'pending_payment'].includes(newStatus);
         setPendingChange({
@@ -235,7 +222,10 @@ export default function EventRegistrationShow({ registration }: Props) {
         e.preventDefault();
         const trimmed = bibNumber.trim();
         const current = (registration.bib_number || '').trim();
-        if (trimmed === current) return;
+
+        if (trimmed === current) {
+            return;
+        }
 
         setPendingChange({
             type: 'bib',
@@ -261,7 +251,9 @@ export default function EventRegistrationShow({ registration }: Props) {
 
     // Confirm Action
     const handleConfirmChange = () => {
-        if (!pendingChange) return;
+        if (!pendingChange) {
+            return;
+        }
 
         if (pendingChange.type === 'status' && pendingChange.newValue) {
             router.patch(
@@ -682,7 +674,11 @@ export default function EventRegistrationShow({ registration }: Props) {
                 </div>
 
                 {/* Confirmation Modal */}
-                <AlertDialog open={!!pendingChange} onOpenChange={(open) => { if (!open) setPendingChange(null); }}>
+                <AlertDialog open={!!pendingChange} onOpenChange={(open) => {
+                    if (!open) {
+                        setPendingChange(null);
+                    }
+                }}>
                     <AlertDialogContent className="max-w-md border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 shadow-xl">
                         <AlertDialogHeader>
                             <AlertDialogTitle className="flex items-center gap-2.5 text-lg font-bold text-slate-900 dark:text-slate-100">

@@ -1,22 +1,5 @@
 import { Head, Link, usePage } from '@inertiajs/react';
-import {
-  Activity,
-  ArrowRight,
-  Award,
-  Calendar,
-  CheckCircle2,
-  ChevronRight,
-  CreditCard,
-  ExternalLink,
-  Flame,
-  Footprints,
-  ShieldCheck,
-  TrendingUp,
-  Trophy,
-  Users,
-  Wallet,
-  Zap,
-} from 'lucide-react';
+import { Activity, Award, ChevronRight, Flame, Footprints, ShieldCheck, Trophy, Users, Wallet, Zap } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -83,7 +66,10 @@ const raceStatusStyles: Record<string, string> = {
 };
 
 const formatDate = (dateString: string | null): string => {
-  if (!dateString) return '—';
+  if (!dateString) {
+    return '—';
+  }
+
   return new Intl.DateTimeFormat('en-US', {
     month: 'short',
     day: 'numeric',
@@ -92,11 +78,16 @@ const formatDate = (dateString: string | null): string => {
 };
 
 const formatDistance = (meters: string | number | null | undefined): string => {
-  if (!meters) return '—';
+  if (!meters) {
+    return '—';
+  }
+
   const num = Number(meters);
+
   if (num >= 1000) {
     return `${(num / 1000).toFixed(num % 1000 === 0 ? 0 : 1)} KM`;
   }
+
   return `${num} M`;
 };
 

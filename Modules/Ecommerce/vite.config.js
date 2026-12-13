@@ -1,5 +1,5 @@
-import { defineConfig } from 'vite';
 import laravel from 'laravel-vite-plugin';
+import { defineConfig } from 'vite';
 // Uncomment the import for your frontend framework:
 // import vue from '@vitejs/plugin-vue';
 // import react from '@vitejs/plugin-react';
@@ -16,8 +16,8 @@ export default defineConfig({
             publicDirectory: '../../public',
             buildDirectory: 'build-ecommerce',
             input: [
-                __dirname + '/resources/assets/sass/app.scss',
-                __dirname + '/resources/assets/js/app.js'
+                import.meta.dirname + '/resources/assets/sass/app.scss',
+                import.meta.dirname + '/resources/assets/js/app.js'
             ],
             refresh: true,
         }),
@@ -35,7 +35,7 @@ export default defineConfig({
     ],
     resolve: {
         alias: {
-            '@': __dirname + '/resources/js',
+            '@': import.meta.dirname + '/resources/js',
         },
     },
 });

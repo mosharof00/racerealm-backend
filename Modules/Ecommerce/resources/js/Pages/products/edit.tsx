@@ -1,3 +1,14 @@
+import type { AttributeItem} from '@/components/AttributeManager';
+import { AttributeManager } from '@/components/AttributeManager';
+import { ImageDropzone } from '@/components/ImageDropzone';
+import InputError from '@/components/input-error';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+
+import type { ProductVariation} from '@/components/VariationCard';
+import { VariationCard } from '@/components/VariationCard';
+import AdminLayout from '@/layouts/AdminLayout';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import {
     AlertCircle,
@@ -13,16 +24,7 @@ import {
     UploadCloud,
     X,
 } from 'lucide-react';
-import React, { useEffect, useMemo, useState } from 'react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-
-import InputError from '@/components/input-error';
-import { AttributeItem, AttributeManager } from '@/components/AttributeManager';
-import { ImageDropzone } from '@/components/ImageDropzone';
-import { ProductVariation, VariationCard } from '@/components/VariationCard';
-import AdminLayout from '@/layouts/AdminLayout';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 
 interface Category {
     id: number;
@@ -150,11 +152,19 @@ export default function EditProduct({ product, categories, tags, pointsPerDollar
         const list: { key: TabKey; label: string; icon: React.ReactNode }[] = [
             { key: 'general', label: 'General', icon: <FileText className="h-4 w-4" /> },
         ];
-        if (showInventory) list.push({ key: 'inventory', label: 'Inventory & Shipping', icon: <Box className="h-4 w-4" /> });
+
+        if (showInventory) {
+            list.push({ key: 'inventory', label: 'Inventory & Shipping', icon: <Box className="h-4 w-4" /> });
+        }
+
         if (showVariations && (form.data.type === 'variable' || showAttributes)) {
             list.push({ key: 'variations', label: 'Attributes & Variations', icon: <Layers className="h-4 w-4" /> });
         }
-        if (showSeo) list.push({ key: 'seo', label: 'SEO Analysis', icon: <Search className="h-4 w-4" /> });
+
+        if (showSeo) {
+            list.push({ key: 'seo', label: 'SEO Analysis', icon: <Search className="h-4 w-4" /> });
+        }
+
         return list;
     }, [showInventory, showVariations, showSeo, form.data.type, showAttributes]);
 
@@ -164,7 +174,10 @@ export default function EditProduct({ product, categories, tags, pointsPerDollar
     const [isCreatingTag, setIsCreatingTag] = useState(false);
 
     const handleCreateTag = () => {
-        if (!tagSearch.trim() || isCreatingTag) return;
+        if (!tagSearch.trim() || isCreatingTag) {
+            return;
+        }
+
         setIsCreatingTag(true);
         const nameToCreate = tagSearch.trim();
         router.post(
@@ -178,6 +191,7 @@ export default function EditProduct({ product, categories, tags, pointsPerDollar
                     setIsCreatingTag(false);
                     const newTags = page.props.tags as Tag[];
                     const justCreated = newTags.find((t) => t.name.toLowerCase() === nameToCreate.toLowerCase());
+
                     if (justCreated && !form.data.tag_ids.includes(justCreated.id)) {
                         form.setData('tag_ids', [...form.data.tag_ids, justCreated.id]);
                     }
@@ -195,22 +209,16 @@ export default function EditProduct({ product, categories, tags, pointsPerDollar
         }))
         : [];
 
-    const [attributesList, setAttributesList] = useState<AttributeItem[]>(initialAttributes);
+    const [attributesDraft, setAttributesDraft] = useState<{
+        source: Product['attributes'];
+        values: AttributeItem[];
+    }>();
+    const attributesList = attributesDraft && attributesDraft.source === product.attributes
+        ? attributesDraft.values
+        : initialAttributes;
     const [savingAttributes, setSavingAttributes] = useState(false);
     const [generatingVariations, setGeneratingVariations] = useState(false);
     const [addingManualVariation, setAddingManualVariation] = useState(false);
-
-    useEffect(() => {
-        if (product.attributes && product.attributes.length > 0) {
-            setAttributesList(
-                product.attributes.map((a) => ({
-                    name: a.name,
-                    values: Array.isArray(a.values) ? a.values : (typeof a.values === 'string' ? a.values.split('|').map((s) => s.trim()) : []),
-                    used_for_variations: a.used_for_variations ?? true,
-                }))
-            );
-        }
-    }, [product.attributes]);
 
     const getValidAttributesPayload = () => {
         return attributesList
@@ -265,6 +273,7 @@ export default function EditProduct({ product, categories, tags, pointsPerDollar
 
     const handleTagToggle = (tagId: number) => {
         const current = form.data.tag_ids as number[];
+
         if (current.includes(tagId)) {
             form.setData('tag_ids', current.filter((id) => id !== tagId));
         } else {
@@ -279,34 +288,47 @@ export default function EditProduct({ product, categories, tags, pointsPerDollar
             setGalleryFiles(merged);
             form.setData('gallery_images', merged);
         }
+
         e.target.value = '';
     };
 
-    const [toastMessage, setToastMessage] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+    const [formToast, setFormToast] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
+    const flash = (pageProps as { flash?: { success?: string; error?: string } }).flash;
+    const [dismissedFlash, setDismissedFlash] = useState<typeof flash>();
+    const flashToast = useMemo(() => {
+        if (!flash || flash === dismissedFlash) {
+            return null;
+        }
 
-    // Auto-dismiss toast after 5 seconds
+        if (flash.success) {
+            return { type: 'success' as const, message: flash.success };
+        }
+
+        return flash.error ? { type: 'error' as const, message: flash.error } : null;
+    }, [flash, dismissedFlash]);
+    const toastMessage = formToast ?? flashToast;
+
+    const dismissToast = useCallback(() => {
+        setFormToast(null);
+        setDismissedFlash(flash);
+    }, [flash]);
+
     useEffect(() => {
         if (toastMessage) {
-            const timer = setTimeout(() => setToastMessage(null), 5000);
+            const timer = setTimeout(dismissToast, 5000);
+
             return () => clearTimeout(timer);
         }
-    }, [toastMessage]);
-
-    // Flash message listener from pageProps
-    useEffect(() => {
-        const flash = (pageProps as any)?.flash;
-        if (flash?.success) {
-            setToastMessage({ type: 'success', message: flash.success });
-        } else if (flash?.error) {
-            setToastMessage({ type: 'error', message: flash.error });
-        }
-    }, [pageProps]);
+    }, [dismissToast, toastMessage]);
 
     const allErrors = { ...pageErrors, ...form.errors };
 
     const getTabErrorsCount = (tabKey: string): number => {
         const errorKeys = Object.keys(allErrors);
-        if (errorKeys.length === 0) return 0;
+
+        if (errorKeys.length === 0) {
+            return 0;
+        }
 
         return errorKeys.filter((key) => {
             if (tabKey === 'general') {
@@ -332,6 +354,7 @@ export default function EditProduct({ product, categories, tags, pointsPerDollar
                     'downloadable',
                 ].includes(key);
             }
+
             if (tabKey === 'inventory') {
                 return [
                     'sku',
@@ -345,6 +368,7 @@ export default function EditProduct({ product, categories, tags, pointsPerDollar
                     'shipping_fee',
                 ].includes(key);
             }
+
             if (tabKey === 'variations') {
                 return (
                     key === 'attributes' ||
@@ -354,6 +378,7 @@ export default function EditProduct({ product, categories, tags, pointsPerDollar
                     key === 'attribute_values'
                 );
             }
+
             if (tabKey === 'seo') {
                 return (
                     key === 'seo' ||
@@ -364,6 +389,7 @@ export default function EditProduct({ product, categories, tags, pointsPerDollar
                     key === 'canonical_url'
                 );
             }
+
             return false;
         }).length;
     };
@@ -392,27 +418,41 @@ export default function EditProduct({ product, categories, tags, pointsPerDollar
             forceFormData: true,
             preserveScroll: true,
             onSuccess: () => {
-                setToastMessage({
+                setFormToast({
                     type: 'success',
                     message: 'Product updated successfully.',
                 });
             },
             onError: (errs) => {
-                setToastMessage({
+                setFormToast({
                     type: 'error',
                     message: 'Validation error: Please review the highlighted tabs marked with "!"',
                 });
 
                 // Auto-switch to first tab that has an error
                 const tabOrder: TabKey[] = ['general', 'inventory', 'variations', 'seo'];
+
                 for (const t of tabOrder) {
                     const hasErr = Object.keys(errs).some((k) => {
-                        if (t === 'general') return ['name', 'slug', 'type', 'regular_price', 'sale_price', 'short_description', 'description', 'featured_image', 'status', 'category_id'].includes(k);
-                        if (t === 'inventory') return ['sku', 'weight', 'length', 'width', 'height', 'shipping_fee', 'stock_quantity', 'stock_status'].includes(k);
-                        if (t === 'variations') return k === 'attributes' || k.startsWith('attributes.') || k === 'variations';
-                        if (t === 'seo') return k === 'seo' || k.startsWith('seo.');
+                        if (t === 'general') {
+                            return ['name', 'slug', 'type', 'regular_price', 'sale_price', 'short_description', 'description', 'featured_image', 'status', 'category_id'].includes(k);
+                        }
+
+                        if (t === 'inventory') {
+                            return ['sku', 'weight', 'length', 'width', 'height', 'shipping_fee', 'stock_quantity', 'stock_status'].includes(k);
+                        }
+
+                        if (t === 'variations') {
+                            return k === 'attributes' || k.startsWith('attributes.') || k === 'variations';
+                        }
+
+                        if (t === 'seo') {
+                            return k === 'seo' || k.startsWith('seo.');
+                        }
+
                         return false;
                     });
+
                     if (hasErr) {
                         setActiveTab(t);
                         break;
@@ -444,7 +484,7 @@ export default function EditProduct({ product, categories, tags, pointsPerDollar
                     <span className="text-sm font-medium">{toastMessage.message}</span>
                     <button
                         type="button"
-                        onClick={() => setToastMessage(null)}
+                        onClick={dismissToast}
                         className="ml-auto rounded p-1 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
                     >
                         <X className="h-4 w-4" />
@@ -482,6 +522,7 @@ export default function EditProduct({ product, categories, tags, pointsPerDollar
                         <div className="flex border-b border-slate-200 bg-white px-4 pt-2 dark:border-slate-800 dark:bg-slate-900 rounded-xl shadow-sm">
                             {tabs.map((tab) => {
                                 const errorCount = getTabErrorsCount(tab.key);
+
                                 return (
                                     <button
                                         key={tab.key}
@@ -712,7 +753,7 @@ export default function EditProduct({ product, categories, tags, pointsPerDollar
                             <div className="space-y-6">
                                 {showAttributes && (
                                     <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-                                        <AttributeManager attributes={attributesList} onChange={setAttributesList} productType={form.data.type} />
+                                        <AttributeManager attributes={attributesList} onChange={(values) => setAttributesDraft({ source: product.attributes, values })} productType={form.data.type} />
                                         <div className="flex flex-wrap gap-3 pt-2">
                                             <Button type="button" onClick={handleSaveAttributes} disabled={savingAttributes} variant="secondary">
                                                 {savingAttributes ? 'Saving...' : 'Save Attributes'}
@@ -856,10 +897,12 @@ export default function EditProduct({ product, categories, tags, pointsPerDollar
                                                 if (e.key === 'Enter') {
                                                     e.preventDefault();
                                                     const exactMatch = tags.find(t => t.name.toLowerCase() === tagSearch.trim().toLowerCase());
+
                                                     if (exactMatch) {
                                                         if (!(form.data.tag_ids as number[]).includes(exactMatch.id)) {
                                                             handleTagToggle(exactMatch.id);
                                                         }
+
                                                         setTagSearch('');
                                                     } else {
                                                         handleCreateTag();
@@ -874,10 +917,12 @@ export default function EditProduct({ product, categories, tags, pointsPerDollar
                                             disabled={isCreatingTag || !tagSearch.trim()}
                                             onClick={() => {
                                                 const exactMatch = tags.find(t => t.name.toLowerCase() === tagSearch.trim().toLowerCase());
+
                                                 if (exactMatch) {
                                                     if (!(form.data.tag_ids as number[]).includes(exactMatch.id)) {
                                                         handleTagToggle(exactMatch.id);
                                                     }
+
                                                     setTagSearch('');
                                                 } else {
                                                     handleCreateTag();
@@ -891,6 +936,7 @@ export default function EditProduct({ product, categories, tags, pointsPerDollar
                                         <div className="flex flex-wrap gap-2 max-h-36 overflow-y-auto">
                                             {tags.filter(t => t.name.toLowerCase().includes(tagSearch.toLowerCase())).map((t) => {
                                                 const isSelected = (form.data.tag_ids as number[]).includes(t.id);
+
                                                 return (
                                                     <button key={t.id} type="button" onClick={() => handleTagToggle(t.id)} className={'rounded-lg px-2.5 py-1 text-xs font-medium transition-all ' + (isSelected ? 'bg-indigo-600 text-white' : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-400')}>
                                                         {t.name}

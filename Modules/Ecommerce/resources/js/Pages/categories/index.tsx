@@ -1,29 +1,14 @@
-import { Head, Link, router, useForm } from '@inertiajs/react';
-import {
-    Edit,
-    FolderTree,
-    Plus,
-    Search,
-    Trash2,
-    Upload,
-    X,
-} from 'lucide-react';
-import React, { useState } from 'react';
+import InputError from '@/components/input-error';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-} from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 
-import InputError from '@/components/input-error';
 import AdminLayout from '@/layouts/AdminLayout';
+import { Head, Link, router, useForm } from '@inertiajs/react';
+import { Edit, FolderTree, Plus, Search, Trash2 } from 'lucide-react';
+import React, { useState } from 'react';
 
 interface Category {
     id: number;
@@ -56,7 +41,7 @@ interface Props {
     filters: { search: string };
 }
 
-export default function ShopCategoriesIndex({ categories, selectableParents, filters }: Props) {
+export default function ShopCategoriesIndex({ categories, filters }: Props) {
     const [search, setSearch] = useState(filters.search || '');
     const [isCreateOpen, setIsCreateOpen] = useState(false);
     const [editingCategory, setEditingCategory] = useState<Category | null>(null);
@@ -109,7 +94,10 @@ export default function ShopCategoriesIndex({ categories, selectableParents, fil
 
     const handleUpdate = (e: React.FormEvent) => {
         e.preventDefault();
-        if (!editingCategory) return;
+
+        if (!editingCategory) {
+            return;
+        }
 
         editForm.post(`/ecommerce/categories/${editingCategory.id}`, {
             onSuccess: () => {
@@ -120,7 +108,10 @@ export default function ShopCategoriesIndex({ categories, selectableParents, fil
     };
 
     const handleDelete = () => {
-        if (!deletingCategory) return;
+        if (!deletingCategory) {
+            return;
+        }
+
         router.delete(`/ecommerce/categories/${deletingCategory.id}`, {
             onSuccess: () => setDeletingCategory(null),
         });

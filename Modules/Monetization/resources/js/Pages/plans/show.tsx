@@ -62,8 +62,8 @@ type ShowPageProps = {
 // Helpers
 const formatPrice = (value: string | number | null | undefined, currency: string): string => {
   if (value === null || value === undefined || value === '') {
-return '—';
-}
+    return '—';
+  }
 
   try {
     return new Intl.NumberFormat('en-US', { style: 'currency', currency }).format(Number(value));
@@ -74,8 +74,8 @@ return '—';
 
 const formatDate = (dateString: string | null): string => {
   if (!dateString) {
-return '—';
-}
+    return '—';
+  }
 
   return new Intl.DateTimeFormat('en-US', {
     month: 'short',

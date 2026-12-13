@@ -1,7 +1,7 @@
 import { home } from '@/routes';
+import { privacyPolicy, termsAndConditions } from '@/routes/public';
 import { Head, Link } from '@inertiajs/react';
 import { ArrowLeft, FileText } from 'lucide-react';
-import { privacyPolicy, termsAndConditions } from '@/routes/public';
 
 type PageData = {
   title: string;
