@@ -33,7 +33,7 @@ class LocalRaceDemoSeeder extends Seeder
             $this->createUser('admin', 'admin', 'web', $password);
             $this->createUser('superadmin', 'super-admin', 'web', $password);
             $runners = [];
-            foreach (['participant', 'runner102', 'runner103', 'runner104'] as $name) {
+            foreach (['participant', 'runner102', 'runner103', 'runner104', 'runner105', 'runner106', 'runner107'] as $name) {
                 $runners[] = $this->createUser($name, 'participant', 'api', $password);
             }
 
