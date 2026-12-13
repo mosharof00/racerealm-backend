@@ -19,9 +19,14 @@ class RaceController extends Controller
         $validated = $request->validate([
             'attendee_ids' => 'nullable|array',
             'attendee_ids.*' => 'integer|exists:event_attendees,id',
+            'run_key' => 'nullable|uuid',
         ]);
 
-        $data = $this->raceService->startRace($slug, $validated['attendee_ids'] ?? []);
+        $data = $this->raceService->startRace(
+            $slug,
+            $validated['attendee_ids'] ?? [],
+            isset($validated['run_key']) ? strtolower($validated['run_key']) : null,
+        );
 
         return $this->success($data, 'Race started successfully.');
     }
@@ -29,9 +34,13 @@ class RaceController extends Controller
     /**
      * Stop/End the race for the event.
      */
-    public function stop(string $slug): JsonResponse
+    public function stop(Request $request, string $slug): JsonResponse
     {
-        $data = $this->raceService->stopRace($slug);
+        $validated = $request->validate(['run_key' => 'nullable|uuid']);
+        $data = $this->raceService->stopRace(
+            $slug,
+            isset($validated['run_key']) ? strtolower($validated['run_key']) : null,
+        );
 
         return $this->success($data, 'Race stopped successfully.');
     }

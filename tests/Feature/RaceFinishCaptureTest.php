@@ -137,3 +137,29 @@ test('a conflicting batch changes neither the captures nor runner results', func
     expect($runner->recorded_time_ms)->toBeNull();
     expect(RaceFinishCapture::query()->count())->toBe(0);
 });
+
+test('a keyed start retry preserves the race and keyed stop cannot end another run', function (): void {
+    $run = (string) Str::uuid();
+    $otherRun = (string) Str::uuid();
+    $this->postJson($this->race.'/start', ['run_key' => $run])
+        ->assertOk()
+        ->assertJsonPath('data.run_key', $run)
+        ->assertJsonPath('data.event_title', $this->event->title);
+    $runner = $this->event->attendees()->where('bib_number', '101')->firstOrFail();
+    $this->postJson($this->race.'/finish-captures', [
+        'run_key' => $run,
+        'captures' => [[
+            'operation_id' => (string) Str::uuid(),
+            'elapsed_ms' => 12345,
+            'attendee_id' => $runner->id,
+        ]],
+    ])->assertOk();
+    $this->postJson($this->race.'/start', ['run_key' => $run])->assertOk();
+    $this->postJson($this->race.'/start', ['run_key' => $otherRun])->assertConflict();
+    $this->postJson($this->race.'/stop', ['run_key' => $otherRun])->assertConflict();
+    $this->getJson($this->race.'/participants')->assertJsonPath('data.session_status', 'in_progress');
+    expect($runner->refresh()->recorded_time_ms)->toBe(12345);
+    $this->postJson($this->race.'/stop', ['run_key' => $run])->assertOk();
+    $this->postJson($this->race.'/stop', ['run_key' => $run])->assertOk();
+    $this->getJson($this->race.'/participants')->assertJsonPath('data.session_status', 'completed');
+});

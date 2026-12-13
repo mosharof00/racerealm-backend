@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Exceptions\ApiException;
+use App\Models\Certificate;
 use App\Models\Event;
 use App\Models\EventAttendee;
 use App\Models\Organization;
@@ -26,14 +27,28 @@ class RaceService
      * @param  array<int>  $attendeeIds
      * @return array<string, mixed>
      */
-    public function startRace(string $eventSlug, array $attendeeIds = []): array
+    public function startRace(string $eventSlug, array $attendeeIds = [], ?string $runKey = null): array
     {
         /** @var User $user */
         $user = Auth::user();
         $event = $this->resolveOrganizerEvent($user, $eventSlug);
 
-        return DB::transaction(function () use ($event, $user, $attendeeIds): array {
+        return DB::transaction(function () use ($event, $user, $attendeeIds, $runKey): array {
             Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
+            if ($runKey !== null) {
+                $active = RaceSession::query()->where('event_id', $event->id)->first();
+                if ($active?->run_key === $runKey) {
+                    if ($active->status !== 'in_progress') {
+                        throw new ApiException('This race has already ended.', 409);
+                    }
+
+                    return $this->startResult($event, $active);
+                }
+                if ($active?->status === 'in_progress') {
+                    throw new ApiException('This race is already running. Resume it on the phone that started it.', 409);
+                }
+            }
+
             $attendeeQuery = EventAttendee::query()
                 ->where('event_id', $event->id)
                 ->where('race_status', '!=', 'pending_payment');
@@ -57,7 +72,7 @@ class RaceService
             $raceSession = RaceSession::query()->updateOrCreate(
                 ['event_id' => $event->id],
                 [
-                    'run_key' => (string) Str::uuid(),
+                    'run_key' => $runKey ?? (string) Str::uuid(),
                     'started_by' => $user->id,
                     'status' => 'in_progress',
                     'started_at' => now(),
@@ -81,14 +96,22 @@ class RaceService
                 'recorded_time_ms' => null,
             ]);
 
-            $participants = $this->buildParticipantList($event->id);
-
-            return [
-                'run_key' => $raceSession->run_key,
-                'participants_count' => count($participants),
-                'participants' => $participants,
-            ];
+            return $this->startResult($event, $raceSession);
         });
+    }
+
+    /** @return array<string, mixed> */
+    private function startResult(Event $event, RaceSession $session): array
+    {
+        $participants = $this->buildParticipantList($event->id);
+
+        return [
+            'run_key' => $session->run_key,
+            'event_title' => $event->title,
+            'elapsed_ms' => max(0, (int) $session->started_at->diffInMilliseconds(now())),
+            'participants_count' => count($participants),
+            'participants' => $participants,
+        ];
     }
 
     /**
@@ -96,17 +119,24 @@ class RaceService
      *
      * @return array<string, mixed>
      */
-    public function stopRace(string $eventSlug): array
+    public function stopRace(string $eventSlug, ?string $runKey = null): array
     {
         /** @var User $user */
         $user = Auth::user();
         $event = $this->resolveOrganizerEvent($user, $eventSlug);
 
-        return DB::transaction(function () use ($event): array {
+        return DB::transaction(function () use ($event, $runKey): array {
             Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
             $raceSession = RaceSession::query()
                 ->where('event_id', $event->id)
                 ->first();
+
+            if ($runKey !== null && $raceSession?->run_key !== $runKey) {
+                throw new ApiException('The race start has changed. Review outstanding finishes before ending the race.', 409);
+            }
+            if ($runKey !== null && $raceSession?->status === 'completed') {
+                return $this->stopResult($event, Certificate::query()->where('event_id', $event->id)->count());
+            }
 
             if ($raceSession) {
                 $raceSession->update([
@@ -124,26 +154,29 @@ class RaceService
                 ->where('race_status', 'in_progress')
                 ->update(['race_status' => 'dnf']);
 
-            $allInEvent = EventAttendee::query()
-                ->where('event_id', $event->id)
-                ->where('race_status', '!=', 'pending_payment')
-                ->get();
-
-            // Generate certificates for participants using DomPDF
-            $certificatesCount = $this->certificateService->generateCertificatesForEvent($event);
-
-            return [
-                'summary' => [
-                    'total' => $allInEvent->count(),
-                    'finished' => $allInEvent->where('race_status', 'finished')->count(),
-                    'dnf' => $allInEvent->where('race_status', 'dnf')->count(),
-                    'dns' => $allInEvent->where('race_status', 'dns')->count(),
-                    'in_progress' => $allInEvent->where('race_status', 'in_progress')->count(),
-                    'registered' => $allInEvent->where('race_status', 'registered')->count(),
-                    'certificates_created' => $certificatesCount,
-                ],
-            ];
+            return $this->stopResult($event, $this->certificateService->generateCertificatesForEvent($event));
         });
+    }
+
+    /** @return array<string, mixed> */
+    private function stopResult(Event $event, int $certificatesCount): array
+    {
+        $allInEvent = EventAttendee::query()
+            ->where('event_id', $event->id)
+            ->where('race_status', '!=', 'pending_payment')
+            ->get();
+
+        return [
+            'summary' => [
+                'total' => $allInEvent->count(),
+                'finished' => $allInEvent->where('race_status', 'finished')->count(),
+                'dnf' => $allInEvent->where('race_status', 'dnf')->count(),
+                'dns' => $allInEvent->where('race_status', 'dns')->count(),
+                'in_progress' => $allInEvent->where('race_status', 'in_progress')->count(),
+                'registered' => $allInEvent->where('race_status', 'registered')->count(),
+                'certificates_created' => $certificatesCount,
+            ],
+        ];
     }
 
     /**

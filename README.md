@@ -26,6 +26,8 @@ Keep development on `mosharof_dev`. Reserve merges to `main` for approved change
 
 ## Finish capture API
 
-An Organizer starts a race through the existing API and receives its `run_key`. Send finishes to `POST /api/v1/events/{slug}/race/finish-captures` with the run key and a list of captures. Each capture has a client-generated UUID `operation_id`, integer `elapsed_ms`, and optional `attendee_id`. An identical replay returns the stored result. A conflicting batch is rejected without saving any part of that batch.
+The mobile app sends a locally saved UUID as `run_key` when starting a race. Retrying that key returns the same active start and roster. A different keyed start is rejected while the race is active. The app sends the same key when ending the race, so retries cannot end a different run.
+
+Send finishes to `POST /api/v1/events/{slug}/race/finish-captures` with the run key and a list of captures. Each capture has a client-generated UUID `operation_id`, integer `elapsed_ms`, and optional `attendee_id`. An identical replay returns the stored result. A conflicting batch is rejected without saving any part of that batch.
 
 The participant response includes active run details and unassigned finishes. Assign one with `PATCH /api/v1/events/{slug}/race/finish-captures/{operation_id}` and the run key and attendee ID. Assignment preserves the capture time. A new race start invalidates the previous run key for writes. A completed race accepts replay of existing captures and assignment of existing No Bib times. The mobile outbox should sync new captures before ending the race.
