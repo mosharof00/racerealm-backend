@@ -31,3 +31,11 @@ The mobile app sends a locally saved UUID as `run_key` when starting a race. Ret
 Send finishes to `POST /api/v1/events/{slug}/race/finish-captures` with the run key and a list of captures. Each capture has a client-generated UUID `operation_id`, integer `elapsed_ms`, and optional `attendee_id`. An identical replay returns the stored result. A conflicting batch is rejected without saving any part of that batch.
 
 The participant response includes active run details and unassigned finishes. Assign one with `PATCH /api/v1/events/{slug}/race/finish-captures/{operation_id}` and the run key and attendee ID. Assignment preserves the capture time. A new race start invalidates the previous run key for writes. A completed race accepts replay of existing captures and assignment of existing No Bib times. The mobile outbox should sync new captures before ending the race.
+
+## Prepared timing
+
+A signed-in Organizer opens `POST /api/v1/events/{slug}/race/timing-plan` with a device UUID, selected attendee IDs, and the expected phone count. Other phones download the same plan from that endpoint using their own device UUIDs. This stores the start list and phone slots before race day.
+
+Each phone submits the common `run_key` and `started_at_ms` to `POST /api/v1/events/{slug}/race/timing-start` with its device UUID on reconnection. The first accepted request activates the race. A different start time for the same key is rejected. Prepared finish and assignment requests include the registered `device_id`. The first synced finish is official when two phones capture one bib, and the alternate capture is retained.
+
+Secondary phones submit `POST /api/v1/events/{slug}/race/timing-ready` after syncing. The lead phone can stop the race once every other phone has finished syncing. Use the run and device UUIDs for those requests.

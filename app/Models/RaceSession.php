@@ -15,6 +15,7 @@ class RaceSession extends Model
         'status',
         'started_at',
         'ended_at',
+        'timing_plan',
     ];
 
     protected function casts(): array
@@ -22,7 +23,18 @@ class RaceSession extends Model
         return [
             'started_at' => 'datetime',
             'ended_at' => 'datetime',
+            'timing_plan' => 'array',
         ];
+    }
+
+    public function hasTimingDevice(?string $deviceId): bool
+    {
+        return $deviceId !== null && isset($this->timing_plan['devices'][$deviceId]);
+    }
+
+    public function timingDeviceIsReady(string $deviceId): bool
+    {
+        return $this->timing_plan['devices'][$deviceId] ?? false;
     }
 
     public function event(): BelongsTo

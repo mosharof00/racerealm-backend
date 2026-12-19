@@ -13,12 +13,12 @@ class RaceFinishCaptureService
 {
     /**
      * @param  list<array{operation_id: string, elapsed_ms: int, attendee_id?: int|null}>  $captures
-     * @return list<array{operation_id: string, elapsed_ms: int, attendee_id: int|null}>
+     * @return list<array{operation_id: string, elapsed_ms: int, attendee_id: int|null, official_elapsed_ms?: int}>
      */
-    public function sync(Event $event, string $runKey, array $captures): array
+    public function sync(Event $event, string $runKey, array $captures, ?string $deviceId = null): array
     {
-        return DB::transaction(function () use ($event, $runKey, $captures): array {
-            $session = $this->lockSession($event, $runKey);
+        return DB::transaction(function () use ($event, $runKey, $captures, $deviceId): array {
+            $session = $this->lockSession($event, $runKey, $deviceId);
             $results = [];
 
             foreach ($captures as $input) {
@@ -31,7 +31,7 @@ class RaceFinishCaptureService
                 ])->first();
 
                 if ($capture) {
-                    if ($capture->elapsed_ms !== $elapsed || $capture->original_attendee_id !== $attendeeId) {
+                    if ($capture->elapsed_ms !== $elapsed || $capture->original_attendee_id !== $attendeeId || $capture->device_id !== $deviceId) {
                         throw new ApiException('The capture ID was already used with different timing data.', 409);
                     }
                 } else {
@@ -39,14 +39,25 @@ class RaceFinishCaptureService
                         throw new ApiException('This race is closed to new captures.', 409);
                     }
 
-                    $attendee = $attendeeId === null ? null : $this->availableAttendee($session, $attendeeId);
+                    if ($deviceId !== null && $session->timingDeviceIsReady($deviceId)) {
+                        throw new ApiException('This timing phone has finished recording.', 409);
+                    }
+
+                    $official = $session->timing_plan !== null && $attendeeId !== null
+                        ? RaceFinishCapture::query()->where(['run_key' => $runKey, 'attendee_id' => $attendeeId])->first()
+                        : null;
+                    $attendee = $attendeeId === null || $official !== null
+                        ? null
+                        : $this->availableAttendee($session, $attendeeId);
                     $capture = RaceFinishCapture::query()->create([
                         'race_session_id' => $session->id,
                         'run_key' => $runKey,
                         'operation_id' => $operationId,
                         'elapsed_ms' => $elapsed,
                         'original_attendee_id' => $attendeeId,
-                        'attendee_id' => $attendeeId,
+                        'attendee_id' => $attendee?->id,
+                        'device_id' => $deviceId,
+                        'duplicate_of' => $official?->id,
                     ]);
 
                     if ($attendee !== null) {
@@ -61,17 +72,17 @@ class RaceFinishCaptureService
         });
     }
 
-    /** @return array{operation_id: string, elapsed_ms: int, attendee_id: int|null} */
-    public function assign(Event $event, string $runKey, string $operationId, int $attendeeId): array
+    /** @return array{operation_id: string, elapsed_ms: int, attendee_id: int|null, official_elapsed_ms?: int} */
+    public function assign(Event $event, string $runKey, string $operationId, int $attendeeId, ?string $deviceId = null): array
     {
-        return DB::transaction(function () use ($event, $runKey, $operationId, $attendeeId): array {
-            $session = $this->lockSession($event, $runKey);
+        return DB::transaction(function () use ($event, $runKey, $operationId, $attendeeId, $deviceId): array {
+            $session = $this->lockSession($event, $runKey, $deviceId);
             $capture = RaceFinishCapture::query()->where([
                 'run_key' => $runKey,
                 'operation_id' => strtolower($operationId),
             ])->first();
 
-            if (! $capture) {
+            if (! $capture || $capture->duplicate_of !== null) {
                 throw new ApiException('Finish capture not found for this race.', 404);
             }
 
@@ -91,7 +102,7 @@ class RaceFinishCaptureService
         });
     }
 
-    private function lockSession(Event $event, string $runKey): RaceSession
+    private function lockSession(Event $event, string $runKey, ?string $deviceId): RaceSession
     {
         Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
 
@@ -102,6 +113,10 @@ class RaceFinishCaptureService
 
         if (! $session) {
             throw new ApiException('The race start has changed. Review outstanding finishes before syncing.', 409);
+        }
+
+        if ($session->timing_plan !== null && ! $session->hasTimingDevice($deviceId)) {
+            throw new ApiException('This phone is not registered for the timing plan.', 409);
         }
 
         return $session;
@@ -137,13 +152,20 @@ class RaceFinishCaptureService
         ]);
     }
 
-    /** @return array{operation_id: string, elapsed_ms: int, attendee_id: int|null} */
+    /** @return array{operation_id: string, elapsed_ms: int, attendee_id: int|null, official_elapsed_ms?: int} */
     private function result(RaceFinishCapture $capture): array
     {
-        return [
+        $result = [
             'operation_id' => $capture->operation_id,
             'elapsed_ms' => $capture->elapsed_ms,
             'attendee_id' => $capture->attendee_id,
         ];
+        if ($capture->duplicate_of !== null) {
+            $official = RaceFinishCapture::query()->findOrFail($capture->duplicate_of);
+            $result['attendee_id'] = $capture->original_attendee_id;
+            $result['official_elapsed_ms'] = $official->elapsed_ms;
+        }
+
+        return $result;
     }
 }

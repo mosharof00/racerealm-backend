@@ -10,6 +10,7 @@ use App\Models\Organization;
 use App\Models\RaceFinishCapture;
 use App\Models\RaceSession;
 use App\Models\User;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -35,8 +36,12 @@ class RaceService
 
         return DB::transaction(function () use ($event, $user, $attendeeIds, $runKey): array {
             Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
+            $active = RaceSession::query()->where('event_id', $event->id)->first();
+            if ($active?->timing_plan !== null && $active->status !== 'completed') {
+                throw new ApiException('Open the prepared timing plan to start or resume this race.', 409);
+            }
+
             if ($runKey !== null) {
-                $active = RaceSession::query()->where('event_id', $event->id)->first();
                 if ($active?->run_key === $runKey) {
                     if ($active->status !== 'in_progress') {
                         throw new ApiException('This race has already ended.', 409);
@@ -65,9 +70,6 @@ class RaceService
                 throw new ApiException('No valid participants found for this event to start the race.', 422);
             }
 
-            // Update event status to in_progress
-            $event->update(['status' => 'in_progress']);
-
             // Single race session per event: update or create
             $raceSession = RaceSession::query()->updateOrCreate(
                 ['event_id' => $event->id],
@@ -77,27 +79,216 @@ class RaceService
                     'status' => 'in_progress',
                     'started_at' => now(),
                     'ended_at' => null,
+                    'timing_plan' => null,
                 ]
             );
 
-            $previousParticipants = EventAttendee::query()
-                ->where('race_session_id', $raceSession->id)
-                ->whereNotIn('id', $matchedIds);
-
-            (clone $previousParticipants)->where('race_status', 'in_progress')->update([
-                'race_status' => 'registered',
-            ]);
-            $previousParticipants->update(['race_session_id' => null]);
-
-            $attendeeQuery->update([
-                'race_session_id' => $raceSession->id,
-                'race_status' => 'in_progress',
-                'recorded_time' => null,
-                'recorded_time_ms' => null,
-            ]);
+            $this->activateParticipants($event, $raceSession, $matchedIds->all());
 
             return $this->startResult($event, $raceSession);
         });
+    }
+
+    /**
+     * @param  array<int, int>  $attendeeIds
+     * @return array<string, mixed>
+     */
+    public function prepareTiming(string $eventSlug, string $deviceId, ?int $deviceCount, array $attendeeIds): array
+    {
+        $user = Auth::user();
+        $event = $this->resolveOrganizerEvent($user, $eventSlug);
+
+        return DB::transaction(function () use ($event, $user, $deviceId, $deviceCount, $attendeeIds): array {
+            Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
+            $session = RaceSession::query()->where('event_id', $event->id)->first();
+
+            if ($session?->timing_plan !== null && $session->status !== 'completed') {
+                $plan = $session->timing_plan;
+                if ($deviceCount !== null) {
+                    $selected = array_map('intval', $attendeeIds);
+                    $saved = array_column($plan['roster'], 'id');
+                    sort($selected);
+                    sort($saved);
+                    if ($deviceId !== $plan['lead_device_id'] || $deviceCount !== $plan['device_count'] || $selected !== $saved) {
+                        throw new ApiException('This race already has a different timing plan. Download the existing plan.', 409);
+                    }
+                }
+
+                if (! $session->hasTimingDevice($deviceId)) {
+                    if ($session->status !== 'prepared' || count($plan['devices']) >= $plan['device_count']) {
+                        throw new ApiException('There is no open timing-phone slot for this race.', 409);
+                    }
+                    $plan['devices'][$deviceId] = false;
+                    $session->update(['timing_plan' => $plan]);
+                }
+
+                return $this->timingPlanResult($event, $session, $plan);
+            }
+
+            if ($deviceCount === null) {
+                throw new ApiException('The lead phone must prepare this race first.', 409);
+            }
+            if ($session?->status === 'in_progress') {
+                throw new ApiException('This race is already running.', 409);
+            }
+
+            $roster = $this->timingRoster($event, array_map('intval', $attendeeIds));
+            $plan = [
+                'lead_device_id' => $deviceId,
+                'device_count' => $deviceCount,
+                'devices' => [$deviceId => false],
+                'roster' => $roster,
+                'started_at_ms' => null,
+                'prepared_at_ms' => now()->getTimestampMs(),
+            ];
+            $session = RaceSession::query()->updateOrCreate(['event_id' => $event->id], [
+                'run_key' => (string) Str::uuid(),
+                'started_by' => $user->id,
+                'status' => 'prepared',
+                'started_at' => now(),
+                'ended_at' => null,
+                'timing_plan' => $plan,
+            ]);
+
+            return $this->timingPlanResult($event, $session, $plan);
+        });
+    }
+
+    /** @return array<string, mixed> */
+    public function startPrepared(string $eventSlug, string $runKey, string $deviceId, int $startedAtMs): array
+    {
+        $event = $this->resolveOrganizerEvent(Auth::user(), $eventSlug);
+
+        return DB::transaction(function () use ($event, $runKey, $deviceId, $startedAtMs): array {
+            Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
+            $session = $this->timingSession($event, $runKey, $deviceId);
+            $plan = $session->timing_plan;
+            if ($session->status === 'prepared') {
+                if ($startedAtMs < $plan['prepared_at_ms'] - 5000 || $startedAtMs > now()->getTimestampMs() + 5000) {
+                    throw new ApiException('The start time is outside the saved plan. Check the timing phones’ clocks.', 409);
+                }
+                if (count($plan['devices']) !== $plan['device_count']) {
+                    throw new ApiException('All timing phones must download the plan before the race can sync.', 409);
+                }
+
+                $ids = array_column($plan['roster'], 'id');
+                $roster = $this->timingRoster($event, $ids);
+                if (array_column($roster, 'bib_number', 'id') !== array_column($plan['roster'], 'bib_number', 'id')) {
+                    throw new ApiException('The start list has changed. Review the roster before syncing.', 409);
+                }
+
+                $plan['started_at_ms'] = $startedAtMs;
+                $session->update([
+                    'started_at' => Carbon::createFromTimestampMs($startedAtMs),
+                    'status' => 'in_progress',
+                    'timing_plan' => $plan,
+                ]);
+                $this->activateParticipants($event, $session, $ids);
+            } elseif ($plan['started_at_ms'] !== $startedAtMs) {
+                throw new ApiException('This race has a different official start time.', 409);
+            }
+
+            return $this->timingProgressResult($session, $plan);
+        });
+    }
+
+    /** @return array<string, mixed> */
+    public function markTimingReady(string $eventSlug, string $runKey, string $deviceId): array
+    {
+        $event = $this->resolveOrganizerEvent(Auth::user(), $eventSlug);
+
+        return DB::transaction(function () use ($event, $runKey, $deviceId): array {
+            Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
+            $session = $this->timingSession($event, $runKey, $deviceId);
+            $plan = $session->timing_plan;
+            if ($deviceId === $plan['lead_device_id'] || $session->status === 'prepared') {
+                throw new ApiException('Only a second timing phone can mark itself ready after the race starts.', 409);
+            }
+            $plan['devices'][$deviceId] = true;
+            $session->update(['timing_plan' => $plan]);
+
+            return $this->timingProgressResult($session, $plan);
+        });
+    }
+
+    private function timingSession(Event $event, string $runKey, string $deviceId): RaceSession
+    {
+        $session = RaceSession::query()->where(['event_id' => $event->id, 'run_key' => $runKey])->first();
+        if (! $session?->hasTimingDevice($deviceId)) {
+            throw new ApiException('This phone is not registered for the current timing plan.', 409);
+        }
+
+        return $session;
+    }
+
+    /**
+     * @param  array<int, int>  $attendeeIds
+     * @return list<array{id: int, bib_number: string|null, name: string}>
+     */
+    private function timingRoster(Event $event, array $attendeeIds): array
+    {
+        $selected = array_fill_keys($attendeeIds, true);
+        $roster = array_values(array_filter(
+            $this->buildParticipantList($event->id),
+            fn (array $runner): bool => isset($selected[$runner['id']]),
+        ));
+        if ($roster === [] || count($roster) !== count($attendeeIds)) {
+            throw new ApiException('The start list contains an unavailable runner.', 422);
+        }
+
+        return array_map(fn (array $runner): array => [
+            'id' => $runner['id'],
+            'bib_number' => $runner['bib_number'],
+            'name' => $runner['name'],
+        ], $roster);
+    }
+
+    /** @param  array<string, mixed>  $plan
+     * @return array<string, mixed>
+     */
+    private function timingPlanResult(Event $event, RaceSession $session, array $plan): array
+    {
+        return [
+            ...$this->timingProgressResult($session, $plan),
+            'event_slug' => $event->slug,
+            'event_title' => $event->title,
+            'server_time_ms' => now()->getTimestampMs(),
+            'prepared_at_ms' => $plan['prepared_at_ms'],
+            'lead_device_id' => $plan['lead_device_id'],
+            'device_count' => $plan['device_count'],
+            'roster' => $plan['roster'],
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $plan
+     * @return array<string, mixed>
+     */
+    private function timingProgressResult(RaceSession $session, array $plan): array
+    {
+        return [
+            'run_key' => $session->run_key,
+            'status' => $session->status,
+            'started_at_ms' => $plan['started_at_ms'],
+            'joined_devices' => count($plan['devices']),
+            'ready_devices' => count(array_filter($plan['devices'])),
+        ];
+    }
+
+    /** @param array<int, int> $attendeeIds */
+    private function activateParticipants(Event $event, RaceSession $session, array $attendeeIds): void
+    {
+        $event->update(['status' => 'in_progress']);
+        $previous = EventAttendee::query()->where('race_session_id', $session->id)->whereNotIn('id', $attendeeIds);
+        (clone $previous)->where('race_status', 'in_progress')->update(['race_status' => 'registered']);
+        $previous->update(['race_session_id' => null]);
+
+        EventAttendee::query()->where('event_id', $event->id)->whereIn('id', $attendeeIds)->update([
+            'race_session_id' => $session->id,
+            'race_status' => 'in_progress',
+            'recorded_time' => null,
+            'recorded_time_ms' => null,
+        ]);
     }
 
     /** @return array<string, mixed> */
@@ -119,13 +310,13 @@ class RaceService
      *
      * @return array<string, mixed>
      */
-    public function stopRace(string $eventSlug, ?string $runKey = null): array
+    public function stopRace(string $eventSlug, ?string $runKey = null, ?string $deviceId = null): array
     {
         /** @var User $user */
         $user = Auth::user();
         $event = $this->resolveOrganizerEvent($user, $eventSlug);
 
-        return DB::transaction(function () use ($event, $runKey): array {
+        return DB::transaction(function () use ($event, $runKey, $deviceId): array {
             Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
             $raceSession = RaceSession::query()
                 ->where('event_id', $event->id)
@@ -133,6 +324,15 @@ class RaceService
 
             if ($runKey !== null && $raceSession?->run_key !== $runKey) {
                 throw new ApiException('The race start has changed. Review outstanding finishes before ending the race.', 409);
+            }
+            if ($raceSession?->timing_plan !== null) {
+                $plan = $raceSession->timing_plan;
+                if ($runKey === null || $deviceId !== $plan['lead_device_id'] || $raceSession->status === 'prepared') {
+                    throw new ApiException('Only the lead timing phone can end a shared race after it starts.', 409);
+                }
+                if (count(array_filter($plan['devices'])) !== $plan['device_count'] - 1) {
+                    throw new ApiException('Wait for every other timing phone to sync and finish timing.', 409);
+                }
             }
             if ($runKey !== null && $raceSession?->status === 'completed') {
                 return $this->stopResult($event, Certificate::query()->where('event_id', $event->id)->count());
@@ -193,6 +393,11 @@ class RaceService
 
         return DB::transaction(function () use ($event, $data): array {
             Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
+
+            $session = RaceSession::query()->where('event_id', $event->id)->first();
+            if ($session?->timing_plan !== null && $session->status !== 'completed') {
+                throw new ApiException('Use finish captures to update a prepared race.', 409);
+            }
 
             return $this->updateParticipant($event, $data);
         });
@@ -346,11 +551,12 @@ class RaceService
 
         return [
             'run_key' => $raceSession?->run_key,
-            'started_at' => $raceSession?->started_at?->toISOString(),
+            'started_at' => $raceSession?->status === 'prepared' ? null : $raceSession?->started_at?->toISOString(),
             'session_status' => $raceSession?->status,
             'unassigned_finishes' => $raceSession?->run_key === null ? [] : RaceFinishCapture::query()
                 ->where('run_key', $raceSession->run_key)
                 ->whereNull('attendee_id')
+                ->whereNull('duplicate_of')
                 ->orderBy('elapsed_ms')
                 ->orderBy('id')
                 ->get(['operation_id', 'elapsed_ms'])
@@ -369,21 +575,21 @@ class RaceService
 
     /**
      * @param  list<array{operation_id: string, elapsed_ms: int, attendee_id?: int|null}>  $captures
-     * @return list<array{operation_id: string, elapsed_ms: int, attendee_id: int|null}>
+     * @return list<array{operation_id: string, elapsed_ms: int, attendee_id: int|null, official_elapsed_ms?: int}>
      */
-    public function syncFinishCaptures(string $eventSlug, string $runKey, array $captures): array
+    public function syncFinishCaptures(string $eventSlug, string $runKey, array $captures, ?string $deviceId = null): array
     {
         $event = $this->resolveOrganizerEvent(Auth::user(), $eventSlug);
 
-        return $this->finishCaptureService->sync($event, $runKey, $captures);
+        return $this->finishCaptureService->sync($event, $runKey, $captures, $deviceId);
     }
 
-    /** @return array{operation_id: string, elapsed_ms: int, attendee_id: int|null} */
-    public function assignFinishCapture(string $eventSlug, string $runKey, string $operationId, int $attendeeId): array
+    /** @return array{operation_id: string, elapsed_ms: int, attendee_id: int|null, official_elapsed_ms?: int} */
+    public function assignFinishCapture(string $eventSlug, string $runKey, string $operationId, int $attendeeId, ?string $deviceId = null): array
     {
         $event = $this->resolveOrganizerEvent(Auth::user(), $eventSlug);
 
-        return $this->finishCaptureService->assign($event, $runKey, $operationId, $attendeeId);
+        return $this->finishCaptureService->assign($event, $runKey, $operationId, $attendeeId, $deviceId);
     }
 
     /**
@@ -422,6 +628,7 @@ class RaceService
             ->where('race_status', '!=', 'pending_payment')
             ->with('user')
             ->orderBy('bib_number', 'asc')
+            ->orderBy('id')
             ->get()
             ->map(function (EventAttendee $attendee): array {
                 return [

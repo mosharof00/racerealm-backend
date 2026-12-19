@@ -163,3 +163,73 @@ test('a keyed start retry preserves the race and keyed stop cannot end another r
     $this->postJson($this->race.'/stop', ['run_key' => $run])->assertOk();
     $this->getJson($this->race.'/participants')->assertJsonPath('data.session_status', 'completed');
 });
+
+test('prepared phones can reconnect out of order and preserve the first official finish', function (): void {
+    $lead = (string) Str::uuid();
+    $finish = (string) Str::uuid();
+    $first = $this->event->attendees()->where('bib_number', '101')->firstOrFail();
+    $second = $this->event->attendees()->where('bib_number', '102')->firstOrFail();
+    $selected = [$first->id, $second->id];
+
+    $this->postJson($this->race.'/timing-plan', ['device_id' => $finish])->assertConflict();
+    $plan = $this->postJson($this->race.'/timing-plan', [
+        'device_id' => $lead,
+        'device_count' => 2,
+        'attendee_ids' => $selected,
+    ])->assertOk()->assertJsonPath('data.status', 'prepared')->json('data');
+
+    expect($this->event->refresh()->status)->toBe('publish');
+    $run = $plan['run_key'];
+    $start = ['run_key' => $run, 'started_at_ms' => $plan['server_time_ms']];
+    $this->postJson($this->race.'/timing-start', $start + ['device_id' => $lead])->assertConflict();
+    $this->postJson($this->race.'/timing-plan', ['device_id' => $finish])
+        ->assertOk()->assertJsonPath('data.run_key', $run)->assertJsonPath('data.joined_devices', 2);
+    $this->postJson($this->race.'/timing-plan', ['device_id' => (string) Str::uuid()])->assertConflict();
+    $this->postJson($this->race.'/timing-start', $start + ['device_id' => $finish])
+        ->assertOk()->assertJsonPath('data.started_at_ms', $start['started_at_ms']);
+
+    $left = ['run_key' => $run, 'device_id' => $lead];
+    $right = ['run_key' => $run, 'device_id' => $finish];
+    $official = ['operation_id' => (string) Str::uuid(), 'elapsed_ms' => 10230, 'attendee_id' => $first->id];
+    $duplicate = ['operation_id' => (string) Str::uuid(), 'elapsed_ms' => 10110, 'attendee_id' => $first->id];
+    $different = ['operation_id' => (string) Str::uuid(), 'elapsed_ms' => 11345, 'attendee_id' => $second->id];
+
+    $this->postJson($this->race.'/finish-captures', $right + ['captures' => [$official]])->assertOk();
+    $this->postJson($this->race.'/stop', $left)->assertConflict();
+    $this->postJson($this->race.'/stop', $right)->assertConflict();
+    $this->postJson($this->race.'/timing-ready', $right)
+        ->assertOk()->assertJsonPath('data.ready_devices', 1);
+    $this->postJson($this->race.'/finish-captures', $right + ['captures' => [$official]])->assertOk();
+    $this->postJson($this->race.'/finish-captures', $right + ['captures' => [$different]])->assertConflict();
+    $this->postJson($this->race.'/timing-start', $start + ['device_id' => $lead])->assertOk();
+    $this->postJson($this->race.'/timing-start', array_replace($start, [
+        'started_at_ms' => $start['started_at_ms'] + 1,
+        'device_id' => $lead,
+    ]))->assertConflict();
+    $this->postJson($this->race.'/finish-captures', $left + ['captures' => [$duplicate, $different]])
+        ->assertOk()
+        ->assertJsonPath('data.captures.0', $duplicate + ['official_elapsed_ms' => 10230])
+        ->assertJsonPath('data.captures.1', $different);
+    $this->postJson($this->race.'/finish-captures', $left + ['captures' => [$duplicate]])
+        ->assertOk()->assertJsonPath('data.captures.0.official_elapsed_ms', 10230);
+    $this->getJson($this->race.'/participants')->assertOk()->assertJsonPath('data.unassigned_finishes', []);
+    $this->postJson($this->race.'/stop', $left)->assertOk();
+    expect($first->refresh()->recorded_time_ms)->toBe(10230);
+    expect($second->refresh()->recorded_time_ms)->toBe(11345);
+    expect(RaceFinishCapture::query()->where('run_key', $run)->count())->toBe(3);
+    expect(RaceFinishCapture::query()->where('run_key', $run)->whereNotNull('attendee_id')->count())->toBe(2);
+});
+
+test('an older client cannot change a prepared timing plan', function (): void {
+    $id = $this->event->attendees()->firstOrFail()->id;
+    $this->postJson($this->race.'/timing-plan', [
+        'device_id' => (string) Str::uuid(),
+        'device_count' => 1,
+        'attendee_ids' => [$id],
+    ])->assertOk();
+
+    $this->postJson($this->race.'/start', ['attendee_ids' => [$id]])->assertConflict();
+    $this->postJson($this->race.'/stop')->assertConflict();
+    $this->postJson($this->race.'/record', ['attendee_id' => $id, 'recorded_time' => 1])->assertConflict();
+    $this->getJson($this->race.'/participants')->assertJsonPath('data.session_status', 'prepared');
+});

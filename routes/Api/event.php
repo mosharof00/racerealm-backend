@@ -24,6 +24,9 @@ Route::prefix('v1/events')->controller(EventController::class)->group(function (
 
 Route::prefix('v1/events')->middleware(['auth:api', 'role:organizer'])->controller(RaceController::class)->group(function () {
     Route::post('/{slug}/race/start', 'start');
+    Route::post('/{slug}/race/timing-plan', 'prepareTiming');
+    Route::post('/{slug}/race/timing-start', 'startPrepared');
+    Route::post('/{slug}/race/timing-ready', 'markTimingReady');
     Route::post('/{slug}/race/stop', 'stop');
     Route::post('/{slug}/race/record', 'record');
     Route::post('/{slug}/race/finish-captures', 'syncCaptures');

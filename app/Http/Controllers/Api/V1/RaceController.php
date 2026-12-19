@@ -31,15 +31,63 @@ class RaceController extends Controller
         return $this->success($data, 'Race started successfully.');
     }
 
+    public function prepareTiming(Request $request, string $slug): JsonResponse
+    {
+        $data = $request->validate([
+            'device_id' => 'required|uuid',
+            'device_count' => 'required_with:attendee_ids|integer|min:1|max:8',
+            'attendee_ids' => 'required_with:device_count|array|list|min:1|max:2000',
+            'attendee_ids.*' => 'required|integer|min:1|distinct',
+        ]);
+
+        return $this->success($this->raceService->prepareTiming(
+            $slug,
+            strtolower($data['device_id']),
+            isset($data['device_count']) ? (int) $data['device_count'] : null,
+            $data['attendee_ids'] ?? [],
+        ));
+    }
+
+    public function startPrepared(Request $request, string $slug): JsonResponse
+    {
+        $data = $request->validate([
+            'run_key' => 'required|uuid',
+            'device_id' => 'required|uuid',
+            'started_at_ms' => 'required|integer|min:1',
+        ]);
+
+        return $this->success($this->raceService->startPrepared(
+            $slug,
+            strtolower($data['run_key']),
+            strtolower($data['device_id']),
+            (int) $data['started_at_ms'],
+        ));
+    }
+
+    public function markTimingReady(Request $request, string $slug): JsonResponse
+    {
+        $data = $request->validate([
+            'run_key' => 'required|uuid',
+            'device_id' => 'required|uuid',
+        ]);
+
+        return $this->success($this->raceService->markTimingReady(
+            $slug,
+            strtolower($data['run_key']),
+            strtolower($data['device_id']),
+        ));
+    }
+
     /**
      * Stop/End the race for the event.
      */
     public function stop(Request $request, string $slug): JsonResponse
     {
-        $validated = $request->validate(['run_key' => 'nullable|uuid']);
+        $validated = $request->validate(['run_key' => 'nullable|uuid', 'device_id' => 'nullable|uuid']);
         $data = $this->raceService->stopRace(
             $slug,
             isset($validated['run_key']) ? strtolower($validated['run_key']) : null,
+            isset($validated['device_id']) ? strtolower($validated['device_id']) : null,
         );
 
         return $this->success($data, 'Race stopped successfully.');
@@ -67,6 +115,7 @@ class RaceController extends Controller
     {
         $data = $request->validate([
             'run_key' => 'required|uuid',
+            'device_id' => 'nullable|uuid',
             'captures' => 'required|array|list|max:100',
             'captures.*' => 'required|array:operation_id,elapsed_ms,attendee_id',
             'captures.*.operation_id' => 'required|uuid|distinct:ignore_case',
@@ -74,7 +123,12 @@ class RaceController extends Controller
             'captures.*.attendee_id' => 'nullable|integer|min:1',
         ]);
 
-        $captures = $this->raceService->syncFinishCaptures($slug, strtolower($data['run_key']), $data['captures']);
+        $captures = $this->raceService->syncFinishCaptures(
+            $slug,
+            strtolower($data['run_key']),
+            $data['captures'],
+            isset($data['device_id']) ? strtolower($data['device_id']) : null,
+        );
 
         return $this->success(['captures' => $captures]);
     }
@@ -84,6 +138,7 @@ class RaceController extends Controller
         $data = $request->validate([
             'run_key' => 'required|uuid',
             'attendee_id' => 'required|integer|min:1',
+            'device_id' => 'nullable|uuid',
         ]);
 
         $capture = $this->raceService->assignFinishCapture(
@@ -91,6 +146,7 @@ class RaceController extends Controller
             strtolower($data['run_key']),
             $operationId,
             (int) $data['attendee_id'],
+            isset($data['device_id']) ? strtolower($data['device_id']) : null,
         );
 
         return $this->success($capture);

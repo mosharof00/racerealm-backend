@@ -13,6 +13,8 @@ class RaceFinishCapture extends Model
         'elapsed_ms',
         'original_attendee_id',
         'attendee_id',
+        'device_id',
+        'duplicate_of',
     ];
 
     protected function casts(): array
