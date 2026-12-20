@@ -16,9 +16,11 @@ use Illuminate\Support\Facades\Storage;
 class CertificateService
 {
     /**
-     * Generate certificates for all participants of an event.
+     * Generate certificates for an event, using the published ranks when present.
+     *
+     * @param  list<array<string, mixed>>|null  $publishedResults
      */
-    public function generateCertificatesForEvent(Event $event): int
+    public function generateCertificatesForEvent(Event $event, ?array $publishedResults = null): int
     {
         $event->loadMissing(['organization.owner', 'category']);
 
@@ -26,6 +28,7 @@ class CertificateService
             ->where('event_id', $event->id)
             ->where('race_status', '!=', 'pending_payment')
             ->with(['user'])
+            ->when($publishedResults !== null, fn ($query) => $query->whereIn('id', array_column($publishedResults, 'id')))
             ->get();
 
         if ($attendees->isEmpty()) {
@@ -43,6 +46,10 @@ class CertificateService
         $ranks = [];
         foreach ($finishedAttendees as $index => $finishedAttendee) {
             $ranks[$finishedAttendee->id] = $index + 1;
+        }
+
+        if ($publishedResults !== null) {
+            $ranks = array_column($publishedResults, 'rank', 'id');
         }
 
         $generatedCount = 0;

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Services\RaceService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class RaceController extends Controller
 {
@@ -150,6 +151,42 @@ class RaceController extends Controller
         );
 
         return $this->success($capture);
+    }
+
+    public function results(string $slug): JsonResponse
+    {
+        return $this->success($this->raceService->reviewResults($slug));
+    }
+
+    public function applyResultsAction(Request $request, string $slug): JsonResponse
+    {
+        $data = $request->validate([
+            'run_key' => 'required|uuid',
+            'operation_id' => 'required|uuid',
+            'revision' => 'required|integer|min:0',
+            'action' => 'required|in:assign,dismiss,use_capture,correct,publish',
+            'reason' => 'exclude_if:action,publish|required|string|max:300',
+            'capture_id' => 'exclude_unless:action,assign,dismiss,use_capture|required|uuid',
+            'attendee_id' => 'exclude_unless:action,assign,correct|required|integer|min:1',
+            'race_status' => 'exclude_unless:action,correct|required|in:finished,dnf,dns',
+            'elapsed_ms' => [
+                Rule::excludeIf($request->input('action') !== 'correct' || $request->input('race_status') !== 'finished'),
+                'required', 'integer', 'min:0', 'max:2147483647999',
+            ],
+        ]);
+
+        foreach (['run_key', 'operation_id', 'capture_id'] as $field) {
+            if (isset($data[$field])) {
+                $data[$field] = strtolower($data[$field]);
+            }
+        }
+        foreach (['revision', 'attendee_id', 'elapsed_ms'] as $field) {
+            if (isset($data[$field])) {
+                $data[$field] = (int) $data[$field];
+            }
+        }
+
+        return $this->success($this->raceService->applyResultsAction($slug, $data));
     }
 
     /**

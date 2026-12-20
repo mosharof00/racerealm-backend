@@ -16,6 +16,9 @@ class RaceSession extends Model
         'started_at',
         'ended_at',
         'timing_plan',
+        'results_revision',
+        'results_published_at',
+        'published_results',
     ];
 
     protected function casts(): array
@@ -24,6 +27,9 @@ class RaceSession extends Model
             'started_at' => 'datetime',
             'ended_at' => 'datetime',
             'timing_plan' => 'array',
+            'results_revision' => 'integer',
+            'results_published_at' => 'datetime',
+            'published_results' => 'array',
         ];
     }
 

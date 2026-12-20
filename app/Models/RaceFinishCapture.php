@@ -15,6 +15,7 @@ class RaceFinishCapture extends Model
         'attendee_id',
         'device_id',
         'duplicate_of',
+        'reviewed_at',
     ];
 
     protected function casts(): array
@@ -23,6 +24,8 @@ class RaceFinishCapture extends Model
             'elapsed_ms' => 'integer',
             'original_attendee_id' => 'integer',
             'attendee_id' => 'integer',
+            'duplicate_of' => 'integer',
+            'reviewed_at' => 'datetime',
         ];
     }
 }

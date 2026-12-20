@@ -6,8 +6,11 @@ use App\Exceptions\ApiException;
 use App\Models\Event;
 use App\Models\EventAttendee;
 use App\Models\RaceFinishCapture;
+use App\Models\RaceResultEdit;
 use App\Models\RaceSession;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class RaceFinishCaptureService
 {
@@ -94,9 +97,32 @@ class RaceFinishCaptureService
                 throw new ApiException('This finish is already assigned to another runner.', 409);
             }
 
+            if ($capture->reviewed_at !== null || $session->results_published_at !== null) {
+                throw new ApiException('This finish has already been reviewed or the results are published.', 409);
+            }
             $attendee = $this->availableAttendee($session, $attendeeId);
+            $previousStatus = $attendee->race_status;
             $capture->update(['attendee_id' => $attendeeId]);
             $this->updateResult($attendee, $capture);
+            if ($session->results_revision !== null) {
+                $session->increment('results_revision');
+                RaceResultEdit::query()->create([
+                    'race_session_id' => $session->id,
+                    'actor_id' => Auth::id(),
+                    'operation_id' => (string) Str::uuid(),
+                    'action' => 'assign',
+                    'reason' => 'Assigned from Race Control.',
+                    'payload' => ['capture_id' => $capture->operation_id, 'attendee_id' => $attendeeId],
+                    'before' => ['capture_id' => $capture->operation_id, 'result' => ['race_status' => $previousStatus]],
+                    'after' => ['result' => [
+                        'id' => $attendeeId,
+                        'name' => $attendee->resultName(),
+                        'bib_number' => $attendee->bib_number,
+                        'recorded_time_ms' => $capture->elapsed_ms,
+                        'race_status' => 'finished',
+                    ]],
+                ]);
+            }
 
             return $this->result($capture);
         });

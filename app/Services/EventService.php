@@ -259,7 +259,11 @@ class EventService
             $filters['age_group'] = '50+';
         }
 
-        $event = Event::query()->where('slug', $slug)->firstOrFail();
+        $event = Event::query()->where('slug', $slug)->with('raceSession')->firstOrFail();
+        if ($event->raceSession?->results_revision !== null) {
+            return $this->publishedLeaderboard($event, $filters);
+        }
+
         $query = EventAttendee::query()
             ->with('user:id,username,first_name,last_name,avatar_url,gender,date_of_birth')
             ->where('event_id', $event->id)
@@ -292,7 +296,7 @@ class EventService
             }
 
             return empty($filters['age_group']) || $filters['age_group'] === 'all'
-                || $this->ageGroup($user?->date_of_birth ?? ($data['date_of_birth'] ?? null)) === $filters['age_group'];
+                || RaceResultsService::ageGroup($user?->date_of_birth ?? ($data['date_of_birth'] ?? null)) === $filters['age_group'];
         })->sort(function (EventAttendee $left, EventAttendee $right) use ($statusPriority): int {
             $leftPriority = $statusPriority[$left->race_status] ?? 99;
             $rightPriority = $statusPriority[$right->race_status] ?? 99;
@@ -334,6 +338,51 @@ class EventService
         ];
     }
 
+    /** @param array<string, mixed> $filters
+     * @return array<string, mixed>
+     */
+    private function publishedLeaderboard(Event $event, array $filters): array
+    {
+        $user = Auth::user();
+        if ($event->visibility === 'private'
+            && ($user === null || (int) $event->organization?->owner_id !== (int) $user->id)
+            && ! $event->attendees()->where('user_id', $user?->id)->where('race_status', '!=', 'pending_payment')->exists()) {
+            throw new ApiException('Event not found.', 404);
+        }
+        $session = $event->raceSession;
+        $search = mb_strtolower(trim((string) ($filters['search'] ?? '')));
+        $rows = collect($session->published_results ?? [])->filter(function (array $row) use ($filters, $search): bool {
+            $gender = $filters['gender'] ?? 'all';
+            $age = $filters['age_group'] ?? 'all';
+
+            return ($gender === 'all' || mb_strtolower((string) $row['gender']) === $gender)
+                && ($age === 'all' || $row['age_group'] === $age)
+                && ($search === '' || collect([$row['bib_number'], $row['name'], $row['username']])
+                    ->contains(fn ($value): bool => str_contains(mb_strtolower((string) $value), $search)));
+        })->values();
+
+        $page = LengthAwarePaginator::resolveCurrentPage();
+        $perPage = (int) ($filters['per_page'] ?? 20);
+        $paginator = new LengthAwarePaginator(
+            $rows->forPage($page, $perPage)->values(),
+            $rows->count(),
+            $perPage,
+            $page,
+            ['path' => LengthAwarePaginator::resolveCurrentPath()]
+        );
+
+        return [
+            'event' => ['slug' => $event->slug, 'title' => $event->title, 'total_participants' => $rows->count()],
+            'results_status' => $session->results_published_at === null ? 'unpublished' : 'published',
+            'leaderboard' => collect($paginator->items())->map(function (array $row) use ($event): array {
+                unset($row['id']);
+
+                return [...$row, 'event_distance_meters' => $event->distance_meters];
+            })->all(),
+            'pagination' => $this->paginationData($paginator),
+        ];
+    }
+
     private function formatLeaderboardAttendee(EventAttendee $attendee, Event $event, int $rank): array
     {
         $user = $attendee->user;
@@ -363,7 +412,7 @@ class EventService
             // 'pace' => $data['pace'] ?? null,
             // 'energy' => $data['energy'] ?? $data['calories'] ?? null,
             'gender' => $data['gender'] ?? $user?->gender,
-            'age_group' => $this->ageGroup($user?->date_of_birth ?? ($data['date_of_birth'] ?? null)),
+            'age_group' => RaceResultsService::ageGroup($user?->date_of_birth ?? ($data['date_of_birth'] ?? null)),
             'race_status' => $attendee->race_status,
             'event_distance_meters' => $event->distance_meters,
         ];
@@ -376,23 +425,6 @@ class EventService
         }
 
         return sprintf('%02d:%02d:%02d', intdiv($seconds, 3600), intdiv($seconds % 3600, 60), $seconds % 60);
-    }
-
-    private function ageGroup(mixed $dateOfBirth): ?string
-    {
-        if (! $dateOfBirth) {
-            return null;
-        }
-
-        $age = now()->diffInYears($dateOfBirth);
-
-        return match (true) {
-            $age < 18 => 'under_18',
-            $age <= 29 => '18-29',
-            $age <= 39 => '30-39',
-            $age <= 49 => '40-49',
-            default => '50+',
-        };
     }
 
     private function paginationData(LengthAwarePaginator $paginator): array
@@ -1122,23 +1154,27 @@ class EventService
             abort(401, 'Unauthenticated.');
         }
 
-        $attendee = EventAttendee::query()
-            ->where('event_id', $event->id)
-            ->where('user_id', $user->id)
-            ->first();
+        return DB::transaction(function () use ($event, $user): array {
+            Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
+            $attendee = EventAttendee::query()
+                ->where('event_id', $event->id)
+                ->where('user_id', $user->id)
+                ->first();
 
-        if (! $attendee) {
-            throw new ApiException('Not joined this event', 400);
-        }
+            if (! $attendee) {
+                throw new ApiException('Not joined this event', 400);
+            }
 
-        $ticketId = $attendee->event_ticket_id;
-        $attendee->delete();
+            $this->ensureTimedRunnerCanBeRemoved($event, $attendee);
+            $ticketId = $attendee->event_ticket_id;
+            $attendee->delete();
 
-        if ($ticketId) {
-            $event->tickets()->where('id', $ticketId)->decrement('sold_count');
-        }
+            if ($ticketId) {
+                $event->tickets()->where('id', $ticketId)->decrement('sold_count');
+            }
 
-        return ['slug' => $event->slug, 'is_joined' => false];
+            return ['slug' => $event->slug, 'is_joined' => false];
+        });
     }
 
     public function removeParticipant(string $slug, int $participantId): array
@@ -1158,34 +1194,49 @@ class EventService
             throw new ApiException('Unauthorized to manage participants for this event', 403);
         }
 
-        $attendee = EventAttendee::query()
-            ->where('event_id', $event->id)
-            ->where(function ($q) use ($participantId) {
-                $q->where('id', $participantId)
-                    ->orWhere('user_id', $participantId);
-            })
-            ->first();
+        return DB::transaction(function () use ($event, $participantId): array {
+            Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
+            $attendee = EventAttendee::query()
+                ->where('event_id', $event->id)
+                ->where(function ($q) use ($participantId) {
+                    $q->where('id', $participantId)
+                        ->orWhere('user_id', $participantId);
+                })
+                ->first();
 
-        if (! $attendee) {
-            throw new ApiException('Participant not found for this event', 404);
+            if (! $attendee) {
+                throw new ApiException('Participant not found for this event', 404);
+            }
+
+            $this->ensureTimedRunnerCanBeRemoved($event, $attendee);
+            $ticketId = $attendee->event_ticket_id;
+            $wasRegistered = $attendee->race_status !== 'pending_payment';
+            $attendee->delete();
+
+            if ($ticketId && $wasRegistered) {
+                $event->tickets()
+                    ->where('id', $ticketId)
+                    ->where('sold_count', '>', 0)
+                    ->decrement('sold_count');
+            }
+
+            return [
+                'event_slug' => $event->slug,
+                'removed' => true,
+                'total_participants' => $event->attendees()->where('race_status', '!=', 'pending_payment')->count(),
+            ];
+        });
+    }
+
+    private function ensureTimedRunnerCanBeRemoved(Event $event, EventAttendee $attendee): void
+    {
+        $session = $event->raceSession()->first();
+        if ($session?->results_revision !== null && (
+            (int) $attendee->race_session_id === (int) $session->id
+            || ($session->status === 'prepared' && in_array($attendee->id, array_column($session->timing_plan['roster'] ?? [], 'id'), true))
+        )) {
+            throw new ApiException('This runner is on the timing roster. Use results review to update their race status.', 409);
         }
-
-        $ticketId = $attendee->event_ticket_id;
-        $wasRegistered = $attendee->race_status !== 'pending_payment';
-        $attendee->delete();
-
-        if ($ticketId && $wasRegistered) {
-            $event->tickets()
-                ->where('id', $ticketId)
-                ->where('sold_count', '>', 0)
-                ->decrement('sold_count');
-        }
-
-        return [
-            'event_slug' => $event->slug,
-            'removed' => true,
-            'total_participants' => $event->attendees()->where('race_status', '!=', 'pending_payment')->count(),
-        ];
     }
 
     public function update(string $slug, array $data): Event

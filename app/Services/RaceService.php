@@ -20,6 +20,7 @@ class RaceService
     public function __construct(
         private readonly CertificateService $certificateService,
         private readonly RaceFinishCaptureService $finishCaptureService,
+        private readonly RaceResultsService $resultsService,
     ) {}
 
     /**
@@ -37,8 +38,14 @@ class RaceService
         return DB::transaction(function () use ($event, $user, $attendeeIds, $runKey): array {
             Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
             $active = RaceSession::query()->where('event_id', $event->id)->first();
+            if ($active?->results_revision !== null && $active->status === 'completed') {
+                throw new ApiException('This race has ended. Open its results to continue.', 409);
+            }
             if ($active?->timing_plan !== null && $active->status !== 'completed') {
                 throw new ApiException('Open the prepared timing plan to start or resume this race.', 409);
+            }
+            if ($active?->results_revision !== null && $runKey !== $active->run_key) {
+                throw new ApiException('This race is already running. Resume the saved race.', 409);
             }
 
             if ($runKey !== null) {
@@ -80,6 +87,7 @@ class RaceService
                     'started_at' => now(),
                     'ended_at' => null,
                     'timing_plan' => null,
+                    'results_revision' => $runKey === null ? null : 0,
                 ]
             );
 
@@ -102,6 +110,9 @@ class RaceService
             Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
             $session = RaceSession::query()->where('event_id', $event->id)->first();
 
+            if ($session?->results_revision !== null && $session->status === 'completed') {
+                throw new ApiException('This race has ended. Open its results to continue.', 409);
+            }
             if ($session?->timing_plan !== null && $session->status !== 'completed') {
                 $plan = $session->timing_plan;
                 if ($deviceCount !== null) {
@@ -148,6 +159,7 @@ class RaceService
                 'started_at' => now(),
                 'ended_at' => null,
                 'timing_plan' => $plan,
+                'results_revision' => 0,
             ]);
 
             return $this->timingPlanResult($event, $session, $plan);
@@ -322,7 +334,7 @@ class RaceService
                 ->where('event_id', $event->id)
                 ->first();
 
-            if ($runKey !== null && $raceSession?->run_key !== $runKey) {
+            if (($runKey !== null || $raceSession?->results_revision !== null) && $raceSession?->run_key !== $runKey) {
                 throw new ApiException('The race start has changed. Review outstanding finishes before ending the race.', 409);
             }
             if ($raceSession?->timing_plan !== null) {
@@ -335,7 +347,7 @@ class RaceService
                 }
             }
             if ($runKey !== null && $raceSession?->status === 'completed') {
-                return $this->stopResult($event, Certificate::query()->where('event_id', $event->id)->count());
+                return $this->stopResult($event, Certificate::query()->where('event_id', $event->id)->count(), $raceSession->results_revision !== null);
             }
 
             if ($raceSession) {
@@ -354,12 +366,16 @@ class RaceService
                 ->where('race_status', 'in_progress')
                 ->update(['race_status' => 'dnf']);
 
-            return $this->stopResult($event, $this->certificateService->generateCertificatesForEvent($event));
+            $certificates = $raceSession?->results_revision === null
+                ? $this->certificateService->generateCertificatesForEvent($event)
+                : 0;
+
+            return $this->stopResult($event, $certificates, $raceSession?->results_revision !== null);
         });
     }
 
     /** @return array<string, mixed> */
-    private function stopResult(Event $event, int $certificatesCount): array
+    private function stopResult(Event $event, int $certificatesCount, bool $reviewAvailable): array
     {
         $allInEvent = EventAttendee::query()
             ->where('event_id', $event->id)
@@ -367,6 +383,7 @@ class RaceService
             ->get();
 
         return [
+            'results_review_available' => $reviewAvailable,
             'summary' => [
                 'total' => $allInEvent->count(),
                 'finished' => $allInEvent->where('race_status', 'finished')->count(),
@@ -395,8 +412,8 @@ class RaceService
             Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
 
             $session = RaceSession::query()->where('event_id', $event->id)->first();
-            if ($session?->timing_plan !== null && $session->status !== 'completed') {
-                throw new ApiException('Use finish captures to update a prepared race.', 409);
+            if ($session?->results_revision !== null || ($session?->timing_plan !== null && $session->status !== 'completed')) {
+                throw new ApiException('Use finish captures during timing and results review after ending the race.', 409);
             }
 
             return $this->updateParticipant($event, $data);
@@ -483,7 +500,7 @@ class RaceService
         return [
             'id' => (int) $attendee->id,
             'bib_number' => $attendee->bib_number,
-            'name' => $this->resolveParticipantName($attendee),
+            'name' => $attendee->resultName(),
             'race_status' => (string) $attendee->race_status,
             'recorded_time' => $attendee->recorded_time,
             'recorded_time_ms' => $attendee->recorded_time_ms,
@@ -536,7 +553,7 @@ class RaceService
             return [
                 'id' => (int) $attendee->id,
                 'bib_number' => $attendee->bib_number,
-                'name' => $this->resolveParticipantName($attendee),
+                'name' => $attendee->resultName(),
                 'avatar_url' => $attendee->user?->avatar,
                 'race_status' => (string) $attendee->race_status,
                 'recorded_time' => $attendee->recorded_time,
@@ -553,10 +570,12 @@ class RaceService
             'run_key' => $raceSession?->run_key,
             'started_at' => $raceSession?->status === 'prepared' ? null : $raceSession?->started_at?->toISOString(),
             'session_status' => $raceSession?->status,
+            'results_review_available' => $raceSession?->results_revision !== null && $raceSession->status === 'completed',
             'unassigned_finishes' => $raceSession?->run_key === null ? [] : RaceFinishCapture::query()
                 ->where('run_key', $raceSession->run_key)
                 ->whereNull('attendee_id')
                 ->whereNull('duplicate_of')
+                ->whereNull('reviewed_at')
                 ->orderBy('elapsed_ms')
                 ->orderBy('id')
                 ->get(['operation_id', 'elapsed_ms'])
@@ -590,6 +609,20 @@ class RaceService
         $event = $this->resolveOrganizerEvent(Auth::user(), $eventSlug);
 
         return $this->finishCaptureService->assign($event, $runKey, $operationId, $attendeeId, $deviceId);
+    }
+
+    /** @return array<string, mixed> */
+    public function reviewResults(string $slug): array
+    {
+        return $this->resultsService->review($this->resolveOrganizerEvent(Auth::user(), $slug));
+    }
+
+    /** @param array<string, mixed> $data
+     * @return array<string, mixed>
+     */
+    public function applyResultsAction(string $slug, array $data): array
+    {
+        return $this->resultsService->apply($this->resolveOrganizerEvent(Auth::user(), $slug), (int) Auth::id(), $data);
     }
 
     /**
@@ -634,41 +667,12 @@ class RaceService
                 return [
                     'id' => (int) $attendee->id,
                     'bib_number' => $attendee->bib_number,
-                    'name' => $this->resolveParticipantName($attendee),
+                    'name' => $attendee->resultName(),
                     'avatar_url' => $attendee->user?->avatar,
                     'race_status' => (string) $attendee->race_status,
                     'recorded_time' => $attendee->recorded_time,
                     'recorded_time_ms' => $attendee->recorded_time_ms,
                 ];
             })->all();
-    }
-
-    /**
-     * Resolve the display name of a participant (prioritizing custom event name over global user profile).
-     */
-    private function resolveParticipantName(EventAttendee $attendee): string
-    {
-        if (! empty($attendee->attendee_data['name'])) {
-            $name = trim((string) $attendee->attendee_data['name']);
-            if ($name !== '') {
-                return $name;
-            }
-        }
-
-        if (! empty($attendee->attendee_data['first_name'])) {
-            $name = trim(($attendee->attendee_data['first_name'] ?? '').' '.($attendee->attendee_data['last_name'] ?? ''));
-            if ($name !== '') {
-                return $name;
-            }
-        }
-
-        $u = $attendee->user;
-        $name = $u ? trim(($u->first_name ?? '').' '.($u->last_name ?? '')) : '';
-
-        if (empty($name) && $u) {
-            $name = $u->username;
-        }
-
-        return $name ?: 'Participant';
     }
 }

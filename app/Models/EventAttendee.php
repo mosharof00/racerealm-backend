@@ -29,6 +29,37 @@ class EventAttendee extends Model
         ];
     }
 
+    public function resultName(): string
+    {
+        if (! empty($this->attendee_data['name'])) {
+            $name = trim((string) $this->attendee_data['name']);
+            if ($name !== '') {
+                return $name;
+            }
+        }
+
+        if (! empty($this->attendee_data['first_name'])) {
+            $name = trim(($this->attendee_data['first_name'] ?? '').' '.($this->attendee_data['last_name'] ?? ''));
+            if ($name !== '') {
+                return $name;
+            }
+        }
+
+        $u = $this->user;
+        $name = $u ? trim(($u->first_name ?? '').' '.($u->last_name ?? '')) : '';
+
+        if (empty($name) && $u) {
+            $name = $u->username;
+        }
+
+        return $name ?: 'Participant';
+    }
+
+    public function resultElapsedMs(): ?int
+    {
+        return $this->recorded_time_ms ?? ($this->recorded_time === null ? null : (int) $this->recorded_time * 1000);
+    }
+
     public function event(): BelongsTo
     {
         return $this->belongsTo(Event::class);

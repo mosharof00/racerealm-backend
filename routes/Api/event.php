@@ -32,4 +32,6 @@ Route::prefix('v1/events')->middleware(['auth:api', 'role:organizer'])->controll
     Route::post('/{slug}/race/finish-captures', 'syncCaptures');
     Route::patch('/{slug}/race/finish-captures/{operationId}', 'assignCapture')->whereUuid('operationId');
     Route::get('/{slug}/race/participants', 'participants');
+    Route::get('/{slug}/race/results', 'results');
+    Route::post('/{slug}/race/results/actions', 'applyResultsAction');
 });
