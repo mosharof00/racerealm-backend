@@ -9,6 +9,7 @@ use App\Models\RaceSession;
 use App\Models\User;
 use App\Models\UserDevice;
 use App\Notifications\SendNotification;
+use App\Services\Api\Auth\TokenService;
 use Database\Seeders\LocalRaceDemoSeeder;
 use Illuminate\Notifications\Events\NotificationFailed;
 use Illuminate\Support\Facades\Notification;
@@ -159,4 +160,22 @@ test('a phone token firebase no longer recognises is cleared', function (): void
     expect($stale->refresh()->fcm_token)->toBeNull()
         ->and($other->refresh()->fcm_token)->toBe('live-token')
         ->and($this->participant->routeNotificationForFcm())->toBe(['live-token']);
+});
+
+test('a shared phone only receives push for the account signed in on it now', function (): void {
+    $tokens = app(TokenService::class);
+    $other = User::factory()->create();
+
+    $tokens->generateTokens($this->participant, 'phone-a', fcmToken: 'shared-phone');
+    expect($this->participant->routeNotificationForFcm())->toBe(['shared-phone']);
+
+    // The first user's logout never reached the server; the next user signs in.
+    $tokens->generateTokens($other, 'phone-a', fcmToken: 'shared-phone');
+
+    expect($other->routeNotificationForFcm())->toBe(['shared-phone'])
+        ->and($this->participant->routeNotificationForFcm())->toBe([]);
+
+    // Signing in again without a token keeps the one already stored.
+    $tokens->generateTokens($other, 'phone-a');
+    expect($other->routeNotificationForFcm())->toBe(['shared-phone']);
 });

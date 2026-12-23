@@ -28,7 +28,6 @@ class TokenService
         if ($device) {
             $device->update([
                 'device_name' => $deviceName ?? $device->device_name,
-                'fcm_token' => $fcmToken ?? $device->fcm_token,
                 'refresh_token_hash' => hash('sha256', $refreshToken),
                 'expires_at' => now()->addDays(self::REFRESH_TOKEN_EXPIRY_DAYS),
                 'last_active_at' => now(),
@@ -39,11 +38,14 @@ class TokenService
                 'user_id' => $user->id,
                 'device_id' => $deviceId,
                 'device_name' => $deviceName,
-                'fcm_token' => $fcmToken,
                 'refresh_token_hash' => hash('sha256', $refreshToken),
                 'expires_at' => now()->addDays(self::REFRESH_TOKEN_EXPIRY_DAYS),
                 'last_active_at' => now(),
             ]);
+        }
+
+        if ($fcmToken !== null) {
+            $device->assignFcmToken($fcmToken);
         }
 
         $accessTokenTtl = (int) config('jwt.ttl', 3);

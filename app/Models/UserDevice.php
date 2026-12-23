@@ -61,6 +61,23 @@ class UserDevice extends Model
         ]);
     }
 
+    /**
+     * Link a phone's push token to this sign-in only. A phone keeps its token
+     * across accounts, so it is removed from any other sign-in first: a shared
+     * phone must not receive the previous user's notifications.
+     */
+    public function assignFcmToken(?string $token): void
+    {
+        if ($token !== null && $token !== '') {
+            self::query()
+                ->where('fcm_token', $token)
+                ->whereKeyNot($this->getKey())
+                ->update(['fcm_token' => null]);
+        }
+
+        $this->update(['fcm_token' => $token]);
+    }
+
     public function isRevoked(): bool
     {
         return $this->revoked_at !== null;

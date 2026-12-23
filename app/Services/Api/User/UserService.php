@@ -103,7 +103,7 @@ class UserService
                     ->first();
 
                 if ($device) {
-                    $device->update(['fcm_token' => $data['fcm_token']]);
+                    $device->assignFcmToken($data['fcm_token']);
                 }
             }
 
