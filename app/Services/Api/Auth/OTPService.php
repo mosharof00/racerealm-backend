@@ -177,7 +177,7 @@ class OTPService
                     throw new Exception('This email is already registered. Please login.');
                 }
 
-                if (! empty($userData['phone']) && User::query()->where('phone', $userData['phone'])->exists()) {
+                if (! empty($userData['phone']) && User::query()->where('phone_number', $userData['phone'])->exists()) {
                     throw new Exception('This phone number is already associated with an account.');
                 }
 

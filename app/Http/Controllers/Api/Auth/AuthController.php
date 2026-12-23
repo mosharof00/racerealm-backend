@@ -171,6 +171,8 @@ class AuthController extends Controller
                 $user,
                 $request->validated()
             );
+            $jti = auth('api')->payload()->get('jti');
+            $this->tokenService->revokeAllDevices($user, $jti === null ? null : (int) $jti);
 
             return $this->success([], 'Password changed successfully.');
         } catch (Exception $e) {
@@ -192,6 +194,7 @@ class AuthController extends Controller
             $user->save();
 
             cache()->forget('password_reset_token_'.$user->id);
+            $this->tokenService->revokeAllDevices($user);
 
             return $this->success([], 'Password reset successfully.');
         } catch (Exception $e) {

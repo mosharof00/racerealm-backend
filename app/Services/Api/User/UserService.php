@@ -5,7 +5,9 @@ namespace App\Services\Api\User;
 use App\Exceptions\ApiException;
 use App\Helpers\Helper;
 use App\Models\ActivityLog;
+use App\Models\Event;
 use App\Models\EventAttendee;
+use App\Models\OauthAccount;
 use App\Models\Organization;
 use App\Models\Post;
 use App\Models\User;
@@ -15,6 +17,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Modules\Ecommerce\Models\Order;
 
 class UserService
@@ -731,5 +734,71 @@ class UserService
         }
 
         return $prefs;
+    }
+
+    /**
+     * Delete the account and the personal data on it. The row stays, renamed
+     * and emptied, so orders, payments and published race results keep their
+     * history; the email and phone number become free to register again.
+     */
+    public function deleteAccount(User $user): void
+    {
+        $organizationId = $user->organization?->id;
+        if ($organizationId !== null && $this->hasUpcomingEventsWithParticipants($organizationId)) {
+            throw new ApiException(
+                'You have upcoming events with registered participants. Cancel or finish them before deleting your account.',
+                409,
+            );
+        }
+
+        $files = array_filter([$user->getRawOriginal('avatar_url')]);
+
+        DB::transaction(function () use ($user): void {
+            $user->devices()->update([
+                'revoked_at' => now(),
+                'refresh_token_hash' => null,
+                'fcm_token' => null,
+            ]);
+            $user->notifications()->delete();
+            OauthAccount::query()->where('user_id', $user->id)->delete();
+
+            $user->forceFill([
+                'first_name' => 'Deleted',
+                'last_name' => 'user',
+                'username' => null,
+                'email' => "deleted-{$user->id}-".Str::lower(Str::random(12)).'@deleted.invalid',
+                'email_verified_at' => null,
+                'password' => Str::random(64),
+                'avatar_url' => null,
+                'phone_number' => null,
+                'gender' => null,
+                'location' => null,
+                'country' => null,
+                'date_of_birth' => null,
+                'latitude' => null,
+                'longitude' => null,
+                'notification_prefs' => null,
+                'remember_token' => null,
+                'two_factor_secret' => null,
+                'two_factor_recovery_codes' => null,
+                'two_factor_confirmed_at' => null,
+                'status' => 'deleted',
+            ])->save();
+            $user->delete();
+        });
+
+        foreach ($files as $file) {
+            Helper::deleteFile($file);
+        }
+    }
+
+    private function hasUpcomingEventsWithParticipants(int $organizationId): bool
+    {
+        return Event::query()
+            ->where('organization_id', $organizationId)
+            ->whereIn('status', ['publish', 'ongoing'])
+            ->where(fn ($query) => $query->whereNull('end_date')->orWhere('end_date', '>=', now()))
+            ->whereHas('attendees', fn ($query) => $query->where('race_status', '!=', 'pending_payment'))
+            ->exists();
     }
 }

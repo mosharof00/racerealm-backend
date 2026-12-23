@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Api\User\DeviceController;
 use App\Http\Controllers\Api\User\UserController;
 use App\Http\Controllers\Api\V1\FollowController;
 use Illuminate\Support\Facades\Route;
@@ -24,6 +25,11 @@ Route::prefix('user')->group(function () {
     // orders & invoices
     Route::get('/orders', [UserController::class, 'orders'])->middleware('auth:api');
     Route::get('/invoices/{orderNumber}', [UserController::class, 'invoiceDetails'])->middleware('auth:api');
+
+    // signed-in devices
+    Route::get('/devices', [DeviceController::class, 'index'])->middleware('auth:api');
+    Route::delete('/devices/{device}', [DeviceController::class, 'destroy'])->whereNumber('device')->middleware('auth:api');
+    Route::post('/devices/sign-out-all', [DeviceController::class, 'destroyAll'])->middleware('auth:api');
 
     // statistics
     Route::get('/statistics', [UserController::class, 'statistics'])->middleware('auth:api');

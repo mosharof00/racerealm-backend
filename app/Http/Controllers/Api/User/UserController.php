@@ -3,12 +3,12 @@
 namespace App\Http\Controllers\Api\User;
 
 use App\Enums\NotificationType;
-use App\Helpers\Helper;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\User\ChangePasswordRequest;
 use App\Http\Requests\Api\User\UpdateProfileRequest;
 use App\Http\Resources\Api\User\UserResource;
 use App\Models\User;
+use App\Services\Api\Auth\TokenService;
 use App\Services\Api\User\UserService;
 use Exception;
 use Illuminate\Http\JsonResponse;
@@ -74,6 +74,7 @@ class UserController extends Controller
             }
 
             $user->update(['password' => bcrypt($validatedData['new_password'])]);
+            app(TokenService::class)->revokeAllDevices($user, $this->currentDeviceId());
 
             return $this->success([], 'Password updated successfully.');
         } catch (Exception $e) {
@@ -86,27 +87,11 @@ class UserController extends Controller
     /**
      * Delete the authenticated user's account.
      */
-    public function deleteAccount()
+    public function deleteAccount(): JsonResponse
     {
-        try {
-            $user = auth('api')->user();
+        $this->userService->deleteAccount(auth('api')->user());
 
-            if (! empty($user->avatar)) {
-                Helper::deleteFile($user->getRawOriginal('avatar'));
-            }
-
-            if (! empty($user->cover_photo)) {
-                Helper::deleteFile($user->getRawOriginal('cover_photo'));
-            }
-
-            $user->delete();
-
-            return $this->success([], 'Account deleted successfully.');
-        } catch (Exception $e) {
-            Log::error('UserController::deleteAccount: '.$e->getMessage());
-
-            return $this->error('Failed to delete account.', 500);
-        }
+        return $this->success([], 'Account deleted successfully.');
     }
 
     public function getNotificationPrefs(): JsonResponse
@@ -256,5 +241,12 @@ class UserController extends Controller
         $summary = $this->userService->getActivitySummary($user, $request->all());
 
         return $this->success($summary, 'Activity summary retrieved successfully.');
+    }
+
+    private function currentDeviceId(): ?int
+    {
+        $jti = auth('api')->payload()->get('jti');
+
+        return $jti === null ? null : (int) $jti;
     }
 }
