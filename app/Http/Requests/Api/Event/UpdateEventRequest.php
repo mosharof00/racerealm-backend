@@ -35,7 +35,7 @@ class UpdateEventRequest extends FormRequest
             'is_free' => 'nullable|in:true,false',
             'ticket_accessibility_open' => 'nullable|in:true,false',
             'has_access_code' => 'nullable|in:true,false',
-            'access_code' => 'nullable|string|max:255',
+            'access_code' => 'nullable|string|min:4|max:255',
 
             // Ticket Details
             'ticket_name' => 'nullable|string|max:255',

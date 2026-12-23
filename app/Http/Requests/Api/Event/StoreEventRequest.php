@@ -35,12 +35,12 @@ class StoreEventRequest extends FormRequest
             'is_free' => 'nullable|in:true,false',
             'ticket_accessibility_open' => 'nullable|in:true,false',
             'has_access_code' => 'nullable|in:true,false',
-            'access_code' => 'nullable|string|max:255',
+            'access_code' => 'nullable|required_if:has_access_code,true|string|min:4|max:255',
 
             // Ticket Details
             'ticket_name' => 'nullable|string|max:255',
             'ticket_price' => 'nullable|numeric|min:0',
-            'ticket_total_quantity' => 'nullable|integer|min:1',
+            'ticket_total_quantity' => 'nullable|required_with:ticket_name,ticket_price,is_free|integer|min:1',
             'min_per_user' => 'nullable|integer|min:1',
             'max_per_user' => 'nullable|integer|gte:min_per_user',
 
@@ -81,6 +81,18 @@ class StoreEventRequest extends FormRequest
             'latitude' => 'nullable|numeric|between:-90,90',
             'longitude' => 'nullable|numeric|between:-180,180',
             'distance_meters' => 'nullable|integer|min:0',
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'access_code.required_if' => 'Enter the access code participants will use to join.',
+            'access_code.min' => 'The access code needs at least 4 characters.',
+            'ticket_total_quantity.required_with' => 'Enter how many tickets are available.',
         ];
     }
 }

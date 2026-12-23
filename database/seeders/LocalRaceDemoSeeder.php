@@ -29,7 +29,7 @@ class LocalRaceDemoSeeder extends Seeder
             throw new LogicException('Set RACE_REALM_DEMO_PASSWORD to at least 12 characters.');
         }
 
-        $this->call(RoleSeeder::class);
+        $this->call([RoleSeeder::class, CategorySeeder::class]);
 
         DB::transaction(function () use ($password): void {
             $organizer = $this->createUser('organizer', 'organizer', 'api', $password);

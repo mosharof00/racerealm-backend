@@ -141,7 +141,7 @@ class EventService
                         'access_code_enabled' => isset($data['has_access_code']) ? filter_var($data['has_access_code'], FILTER_VALIDATE_BOOLEAN) : false,
                         'access_code' => $data['access_code'] ?? null,
                         'min_per_user' => $data['min_per_user'] ?? 1,
-                        'max_per_user' => $data['max_per_user'] ?? null,
+                        'max_per_user' => $data['max_per_user'] ?? 10,
                     ]);
                 }
 
@@ -649,6 +649,14 @@ class EventService
             throw new ApiException('Already joined this event', 400);
         }
 
+        if ($event->status !== 'publish') {
+            throw new ApiException("This event isn't open for registration.", 422);
+        }
+
+        if ($event->end_date && $event->end_date->copy()->endOfDay()->isPast()) {
+            throw new ApiException('This event has ended.', 422);
+        }
+
         $ticketId = $data['ticket_id'] ?? null;
         $ticket = null;
 
@@ -663,6 +671,10 @@ class EventService
         }
 
         if ($ticket) {
+            if (! $ticket->is_access_open) {
+                throw new ApiException('Registration for this ticket is closed.', 422);
+            }
+
             if ($ticket->quantity !== null && $ticket->sold_count >= $ticket->quantity) {
                 throw new ApiException('Selected ticket is sold out', 400);
             }
@@ -742,9 +754,6 @@ class EventService
         $checkoutToken = 'EVT-'.now()->format('Ymd').'-'.strtoupper(Helper::generateUniqueId('event_attendees', 'id', 8));
 
         $bibNumber = $existing?->bib_number;
-        if ($event->auto_assign_race_bib && empty($bibNumber)) {
-            $bibNumber = $this->getNextBibNumber($event);
-        }
 
         if ($isFree) {
             $attendeeData['payment_method'] = 'free';
@@ -757,16 +766,12 @@ class EventService
                 $attendeeData['promo_code_id'] = $appliedPromo->id;
             }
 
-            $attendee = EventAttendee::updateOrCreate(
-                ['event_id' => $event->id, 'user_id' => $user->id],
-                [
-                    'event_ticket_id' => $ticketId,
-                    'bib_number' => $bibNumber,
-                    'race_status' => 'registered',
-                    'attendee_data' => $attendeeData,
-                    'registered_at' => now(),
-                ]
-            );
+            $attendee = $this->saveAttendee($event, $user, $bibNumber, [
+                'event_ticket_id' => $ticketId,
+                'race_status' => 'registered',
+                'attendee_data' => $attendeeData,
+                'registered_at' => now(),
+            ]);
 
             if ($ticketId) {
                 $event->tickets()->where('id', $ticketId)->increment('sold_count');
@@ -808,16 +813,12 @@ class EventService
             $attendeeData['promo_code_id'] = $appliedPromo->id;
         }
 
-        $attendee = EventAttendee::updateOrCreate(
-            ['event_id' => $event->id, 'user_id' => $user->id],
-            [
-                'event_ticket_id' => $ticketId,
-                'bib_number' => $bibNumber,
-                'race_status' => 'pending_payment',
-                'attendee_data' => $attendeeData,
-                'registered_at' => null,
-            ]
-        );
+        $attendee = $this->saveAttendee($event, $user, $bibNumber, [
+            'event_ticket_id' => $ticketId,
+            'race_status' => 'pending_payment',
+            'attendee_data' => $attendeeData,
+            'registered_at' => null,
+        ]);
 
         // Reuse the attendee's open PaymentIntent so retries never create a
         // second payable charge for the same registration.
@@ -1085,16 +1086,41 @@ class EventService
         }
     }
 
+    /**
+     * Saves the attendee with the event row locked, so two runners joining at
+     * the same moment never receive the same automatic bib.
+     *
+     * @param  array<string, mixed>  $values
+     */
+    private function saveAttendee(Event $event, User $user, ?string $bibNumber, array $values): EventAttendee
+    {
+        return DB::transaction(function () use ($event, $user, $bibNumber, $values): EventAttendee {
+            Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
+
+            if ($event->auto_assign_race_bib && empty($bibNumber)) {
+                $bibNumber = $this->getNextBibNumber($event);
+            }
+
+            return EventAttendee::updateOrCreate(
+                ['event_id' => $event->id, 'user_id' => $user->id],
+                [...$values, 'bib_number' => $bibNumber],
+            );
+        });
+    }
+
     private function getNextBibNumber(Event $event): string
     {
+        // Works on every database: only all-digit bibs count, so custom bibs
+        // such as "A12" never break the sequence.
         $maxBib = EventAttendee::query()
             ->where('event_id', $event->id)
             ->whereNotNull('bib_number')
-            ->whereRaw('bib_number REGEXP "^[0-9]+$"')
-            ->selectRaw('MAX(CAST(bib_number AS UNSIGNED)) as max_bib')
-            ->value('max_bib');
+            ->pluck('bib_number')
+            ->filter(fn (mixed $bib): bool => is_string($bib) && ctype_digit($bib))
+            ->map(fn (string $bib): int => (int) $bib)
+            ->max();
 
-        return (string) ($maxBib ? ((int) $maxBib + 1) : 101);
+        return (string) ($maxBib ? $maxBib + 1 : 101);
     }
 
     public function leave(string $slug): array
@@ -1356,7 +1382,7 @@ class EventService
                             'access_code_enabled' => isset($data['has_access_code']) ? filter_var($data['has_access_code'], FILTER_VALIDATE_BOOLEAN) : ($existingTicket?->access_code_enabled ?? false),
                             'access_code' => $data['access_code'] ?? ($existingTicket?->access_code ?? null),
                             'min_per_user' => $data['min_per_user'] ?? ($existingTicket?->min_per_user ?? 1),
-                            'max_per_user' => $data['max_per_user'] ?? ($existingTicket?->max_per_user ?? null),
+                            'max_per_user' => $data['max_per_user'] ?? ($existingTicket?->max_per_user ?? 10),
                         ]
                     );
                 }

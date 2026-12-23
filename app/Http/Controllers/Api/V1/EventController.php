@@ -17,7 +17,11 @@ class EventController extends Controller
     public function categories(): JsonResponse
     {
         // Return event category list
-        $categories = Category::select('slug', 'name')->get();
+        $categories = Category::query()
+            ->where('type', 'event')
+            ->orderBy('sort_order')
+            ->orderBy('name')
+            ->get(['slug', 'name']);
 
         return $this->success($categories, 'Event categories retrieved successfully');
     }
