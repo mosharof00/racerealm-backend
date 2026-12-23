@@ -20,6 +20,7 @@ use Illuminate\Validation\ValidationException;
 use Modules\Ecommerce\Models\Order;
 use Modules\Ecommerce\Services\CheckoutService;
 use Stripe\Checkout\Session;
+use Stripe\Exception\SignatureVerificationException;
 use Stripe\StripeClient;
 use Stripe\Webhook;
 
@@ -1011,28 +1012,33 @@ class EventService
 
     public function handleStripeWebhook(string $payload, string $sigHeader): array
     {
-        $stripeSecret = config('services.stripe.secret') ?? env('STRIPE_SECRET');
-        $webhookSecret = config('services.stripe.webhook_secret') ?? env('STRIPE_WEBHOOK_SECRET');
+        $webhookSecret = (string) config('services.stripe.webhook_secret');
 
-        if (! $stripeSecret) {
-            throw new ApiException('Stripe is not configured', 400);
+        if ($webhookSecret === '') {
+            Log::error('Stripe webhook rejected: STRIPE_WEBHOOK_SECRET is not configured.');
+
+            throw new ApiException('Stripe webhook is not configured', 503);
         }
 
+        // Every environment verifies the signature. For local testing, use the
+        // whsec_ secret printed by `stripe listen` as STRIPE_WEBHOOK_SECRET.
         try {
-            if ($webhookSecret && $sigHeader) {
-                $event = Webhook::constructEvent($payload, $sigHeader, $webhookSecret);
-            } else {
-                $event = \Stripe\Event::constructFrom(json_decode($payload, true) ?? []);
-            }
-        } catch (\Exception $e) {
-            Log::error('Stripe Webhook Signature Error: '.$e->getMessage());
+            $event = Webhook::constructEvent($payload, $sigHeader, $webhookSecret);
+        } catch (\UnexpectedValueException|SignatureVerificationException $e) {
+            Log::warning('Stripe webhook rejected: '.$e->getMessage());
 
-            if (app()->environment('local') || config('app.debug')) {
-                // In local environment / testing via stripe listen, fallback gracefully
-                $event = \Stripe\Event::constructFrom(json_decode($payload, true) ?? []);
-            } else {
-                throw new ApiException('Invalid webhook signature: '.$e->getMessage(), 400);
-            }
+            throw new ApiException('Invalid webhook signature', 400);
+        }
+
+        // A completed Checkout Session is not necessarily paid (e.g. delayed
+        // payment methods). Only act on it once Stripe reports it as paid.
+        if (($event->type ?? null) === 'checkout.session.completed'
+            && ($event->data->object->payment_status ?? null) !== 'paid') {
+            return [
+                'event_type' => $event->type,
+                'handled' => false,
+                'reason' => 'payment_not_completed',
+            ];
         }
 
         // Conditionally pass to Shop / Ecommerce module if event belongs to a shop order
