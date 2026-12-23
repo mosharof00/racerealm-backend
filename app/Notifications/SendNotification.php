@@ -36,6 +36,7 @@ class SendNotification extends Notification implements ShouldQueue
     /** @var list<string> */
     private const DEFAULT_CHANNELS = [
         self::CHANNEL_DATABASE,
+        self::CHANNEL_PUSH,
     ];
 
     /**
@@ -104,11 +105,26 @@ class SendNotification extends Notification implements ShouldQueue
 
     private function resolvePushChannel(mixed $notifiable): ?string
     {
+        if (! self::pushIsConfigured()) {
+            return null;
+        }
+
         if (! method_exists($notifiable, 'routeNotificationForFcm') || empty($notifiable->routeNotificationForFcm())) {
             return null;
         }
 
         return FcmChannel::class;
+    }
+
+    /**
+     * Push needs a Firebase service account. Without one, sending would fail on
+     * every notification, so push is skipped until FIREBASE_CREDENTIALS is set.
+     */
+    public static function pushIsConfigured(): bool
+    {
+        $project = config('firebase.default');
+
+        return filled(config("firebase.projects.{$project}.credentials"));
     }
 
     /** @return array<string, mixed> */

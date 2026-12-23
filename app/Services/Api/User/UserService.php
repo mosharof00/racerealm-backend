@@ -48,73 +48,24 @@ class UserService
                 $user->syncRoles($role);
             }
 
-            if ($role === 'organizer') {
-                $currentPrefs = [
-                    'new_participant_registrations' => ['push', 'email', 'database'],
-                    'event_completion_update' => ['push', 'email', 'database'],
-                    'payment_notification' => ['push', 'email', 'database'],
-                    'certificate_generation' => ['push', 'email', 'database'],
-                    'community_activity' => ['push', 'email', 'database'],
-                ];
-            } else {
-                $currentPrefs = [
-                    'participant' => ['push', 'email', 'database'],
-                ];
-            }
-
             unset($data['role']);
             $data['is_profile_selected'] = true;
-        } else {
-            $currentPrefs = $user->notification_prefs;
-            if (empty($currentPrefs)) {
-                $currentRole = $user->hasRole('organizer') ? 'organizer' : 'participant';
-                if ($currentRole === 'organizer') {
-                    $currentPrefs = [
-                        'new_participant_registrations' => ['push', 'email', 'database'],
-                        'event_completion_update' => ['push', 'email', 'database'],
-                        'payment_notification' => ['push', 'email', 'database'],
-                        'certificate_generation' => ['push', 'email', 'database'],
-                        'community_activity' => ['push', 'email', 'database'],
-                    ];
-                } else {
-                    $currentPrefs = [
-                        'participant' => ['push', 'email', 'database'],
-                    ];
-                }
+        }
+
+        $currentPrefs = $user->normalizedNotificationPrefs();
+
+        foreach (['email_notification' => 'email', 'push_notification' => 'push'] as $field => $channel) {
+            if (array_key_exists($field, $data)) {
+                $currentPrefs = $this->switchChannelForAllTypes(
+                    $currentPrefs,
+                    $channel,
+                    filter_var($data[$field], FILTER_VALIDATE_BOOLEAN),
+                );
+                unset($data[$field]);
             }
         }
 
-        if (array_key_exists('email_notification', $data)) {
-            $isEnabled = filter_var($data['email_notification'], FILTER_VALIDATE_BOOLEAN);
-            foreach ($currentPrefs as $type => $channels) {
-                if ($isEnabled) {
-                    if (! in_array('email', $channels)) {
-                        $channels[] = 'email';
-                    }
-                } else {
-                    $channels = array_values(array_diff($channels, ['email']));
-                }
-                $currentPrefs[$type] = $channels;
-            }
-            unset($data['email_notification']);
-        }
-
-        if (array_key_exists('push_notification', $data)) {
-            $isEnabled = filter_var($data['push_notification'], FILTER_VALIDATE_BOOLEAN);
-            foreach ($currentPrefs as $type => $channels) {
-                if ($isEnabled) {
-                    if (! in_array('push', $channels)) {
-                        $channels[] = 'push';
-                    }
-                } else {
-                    $channels = array_values(array_diff($channels, ['push']));
-                }
-                $currentPrefs[$type] = $channels;
-            }
-            unset($data['push_notification']);
-        }
-
-        if (isset($currentPrefs)) {
+        if ($user->notification_prefs !== $currentPrefs) {
             $data['notification_prefs'] = $currentPrefs;
         }
 
@@ -760,5 +711,25 @@ class UserService
     public function makeFullLink(?string $path): ?string
     {
         return Helper::makeFullLink($path);
+    }
+
+    /**
+     * Turn one channel on or off for every notification type. A type the user
+     * switched off entirely stays off when a channel is turned back on.
+     *
+     * @param  array<string, list<string>>  $prefs
+     * @return array<string, list<string>>
+     */
+    private function switchChannelForAllTypes(array $prefs, string $channel, bool $enabled): array
+    {
+        foreach ($prefs as $type => $channels) {
+            if (! $enabled) {
+                $prefs[$type] = array_values(array_diff($channels, [$channel]));
+            } elseif ($channels !== [] && ! in_array($channel, $channels, true)) {
+                $prefs[$type] = [...$channels, $channel];
+            }
+        }
+
+        return $prefs;
     }
 }

@@ -8,6 +8,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\User\ChangePasswordRequest;
 use App\Http\Requests\Api\User\UpdateProfileRequest;
 use App\Http\Resources\Api\User\UserResource;
+use App\Models\User;
 use App\Services\Api\User\UserService;
 use Exception;
 use Illuminate\Http\JsonResponse;
@@ -111,14 +112,14 @@ class UserController extends Controller
     public function getNotificationPrefs(): JsonResponse
     {
         $user = auth('api')->user();
-        $prefs = $user->notification_prefs ?? [];
+        $prefs = $user->normalizedNotificationPrefs();
 
         $settings = collect(NotificationType::cases())
             ->reject(fn (NotificationType $type) => $type === NotificationType::Participant)
             ->map(fn (NotificationType $type) => [
                 'type' => $type->value,
                 'label' => str_replace('_', ' ', ucwords($type->value, '_')),
-                'enabled' => (bool) ($prefs[$type->value] ?? true),
+                'enabled' => $prefs[$type->value] !== [],
             ])->values()->all();
 
         return $this->success(['notification_settings' => $settings], 'Notification preferences retrieved.');
@@ -192,16 +193,17 @@ class UserController extends Controller
 
         $user = auth('api')->user();
         $type = $request->input('type');
-        $prefs = $user->notification_prefs ?? [];
+        $prefs = $user->normalizedNotificationPrefs();
+        $enabled = $prefs[$type] === [];
 
-        $prefs[$type] = ! ((bool) ($prefs[$type] ?? true));
+        $prefs[$type] = $enabled ? User::NOTIFICATION_CHANNELS : [];
 
         $user->update(['notification_prefs' => $prefs]);
 
         return $this->success([
             'type' => $type,
-            'enabled' => $prefs[$type],
-        ], $prefs[$type] ? 'Notification enabled.' : 'Notification disabled.');
+            'enabled' => $enabled,
+        ], $enabled ? 'Notification enabled.' : 'Notification disabled.');
     }
 
     /**

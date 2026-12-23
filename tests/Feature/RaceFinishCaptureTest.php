@@ -1,6 +1,7 @@
 <?php
 
 use App\Jobs\GenerateRaceCertificates;
+use App\Jobs\NotifyRaceResultsPublished;
 use App\Models\Event;
 use App\Models\RaceFinishCapture;
 use App\Models\RaceResultEdit;
@@ -319,6 +320,7 @@ test('an organizer reviews and publishes a 125 runner roster with stable exact r
     $this->postJson($actions, $publish)->assertOk()->assertJsonPath('data.revision', 5);
     $this->postJson($actions, $publish)->assertOk()->assertJsonPath('data.revision', 5);
     Queue::assertPushed(GenerateRaceCertificates::class, 1);
+    Queue::assertPushed(NotifyRaceResultsPublished::class, 1);
     $this->postJson($this->race.'/record', ['attendee_id' => $runners[101], 'recorded_time' => 99])->assertConflict();
     $this->postJson($actions, $action('correct', 5, [
         'attendee_id' => $runners[101], 'race_status' => 'dnf', 'reason' => 'Change after publication.',

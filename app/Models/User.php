@@ -4,6 +4,7 @@ namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 use App\Concerns\HasStorageUrl;
+use App\Enums\NotificationType;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -164,29 +165,48 @@ class User extends Authenticatable implements JWTSubject
 
     public function getEmailNotificationAttribute(): bool
     {
-        $prefs = $this->notification_prefs;
-        if (is_null($prefs)) {
-            return true;
-        }
-
-        foreach ($prefs as $channels) {
-            if (is_array($channels) && in_array('email', $channels)) {
-                return true;
-            }
-        }
-
-        return false;
+        return $this->hasChannelEnabledForAnyType('email');
     }
 
     public function getPushNotificationAttribute(): bool
     {
-        $prefs = $this->notification_prefs;
-        if (is_null($prefs)) {
-            return true;
+        return $this->hasChannelEnabledForAnyType('push');
+    }
+
+    /**
+     * Channels a user can switch per notification type.
+     *
+     * @var list<string>
+     */
+    public const NOTIFICATION_CHANNELS = ['push', 'email', 'database'];
+
+    /**
+     * Every notification type mapped to its enabled channels. Types the user never
+     * changed are fully enabled, and legacy true/false values become all or none.
+     *
+     * @return array<string, list<string>>
+     */
+    public function normalizedNotificationPrefs(): array
+    {
+        $stored = is_array($this->notification_prefs) ? $this->notification_prefs : [];
+        $prefs = [];
+
+        foreach (NotificationType::cases() as $type) {
+            $value = $stored[$type->value] ?? null;
+            $prefs[$type->value] = match (true) {
+                is_array($value) => array_values(array_intersect(self::NOTIFICATION_CHANNELS, $value)),
+                $value === false => [],
+                default => self::NOTIFICATION_CHANNELS,
+            };
         }
 
-        foreach ($prefs as $channels) {
-            if (is_array($channels) && in_array('push', $channels)) {
+        return $prefs;
+    }
+
+    private function hasChannelEnabledForAnyType(string $channel): bool
+    {
+        foreach ($this->normalizedNotificationPrefs() as $channels) {
+            if (in_array($channel, $channels, true)) {
                 return true;
             }
         }
@@ -247,17 +267,9 @@ class User extends Authenticatable implements JWTSubject
      */
     public function receivesNotificationChannel(string $type, string $channel): bool
     {
-        $prefs = $this->notification_prefs;
+        $channels = $this->normalizedNotificationPrefs()[$type] ?? self::NOTIFICATION_CHANNELS;
 
-        if (is_null($prefs)) {
-            return false;
-        }
-
-        if (isset($prefs[$type]) && is_array($prefs[$type])) {
-            return in_array($channel, $prefs[$type]);
-        }
-
-        return false;
+        return in_array($channel, $channels, true);
     }
 
     /**

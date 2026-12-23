@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Exceptions\ApiException;
 use App\Jobs\GenerateRaceCertificates;
+use App\Jobs\NotifyRaceResultsPublished;
 use App\Models\Event;
 use App\Models\EventAttendee;
 use App\Models\RaceFinishCapture;
@@ -105,6 +106,7 @@ class RaceResultsService
 
             if ($data['action'] === 'publish') {
                 GenerateRaceCertificates::dispatch($session->id)->afterCommit();
+                NotifyRaceResultsPublished::dispatch($session->id)->afterCommit();
             }
 
             return $this->receipt($session);

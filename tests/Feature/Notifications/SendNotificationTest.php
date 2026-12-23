@@ -4,6 +4,10 @@ use App\Enums\NotificationType;
 use App\Notifications\SendNotification;
 use NotificationChannels\Fcm\FcmChannel;
 
+beforeEach(function (): void {
+    config(['firebase.projects.app.credentials' => '/secure/firebase.json']);
+});
+
 it('sends an explicit push notification only through fcm', function () {
     $notifiable = new class
     {
@@ -86,4 +90,19 @@ it('puts the image in the fcm notification payload', function () {
         'body' => 'Body',
         'image' => 'https://example.com/image.png',
     ])->and($payload['data'])->toBe(['event_id' => '12']);
+});
+
+it('skips push until firebase credentials are configured', function () {
+    config(['firebase.projects.app.credentials' => null]);
+    $notifiable = new class
+    {
+        public function routeNotificationForFcm(): array
+        {
+            return ['token'];
+        }
+    };
+
+    $notification = new SendNotification(title: 'Title', body: 'Body');
+
+    expect($notification->via($notifiable))->toBe(['database']);
 });
