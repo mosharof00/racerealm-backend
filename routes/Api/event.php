@@ -13,7 +13,8 @@ Route::prefix('v1/events')->controller(EventController::class)->group(function (
     Route::get('/{slug}', 'show')->middleware('auth:api');
     Route::get('/{slug}/leaderboard', 'leaderboard')->middleware('auth:api');
     Route::get('/{slug}/participant', 'participantShow')->middleware('auth:api');
-    Route::post('/{slug}/join', 'join')->middleware(['auth:api', 'role:participant']);
+    // Joining accepts promo codes and creates Stripe payments, so it is limited.
+    Route::post('/{slug}/join', 'join')->middleware(['auth:api', 'role:participant', 'throttle:20,1']);
     Route::post('/{slug}/payment/confirm', 'confirmPayment')->middleware(['auth:api', 'role:participant', 'throttle:30,1']);
     Route::post('/{slug}/leave', 'leave')->middleware('auth:api');
     Route::delete('/{slug}/remove-participant', 'removeParticipant')->middleware('auth:api');

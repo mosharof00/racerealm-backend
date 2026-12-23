@@ -7,11 +7,11 @@ Route::prefix('auth')->group(function () {
 
     Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:register');
     Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:login');
-    Route::post('/refresh', [AuthController::class, 'refresh']); // No strict throttle needed
+    Route::post('/refresh', [AuthController::class, 'refresh'])->middleware('throttle:60,1');
 
     Route::post('/forget-password', [AuthController::class, 'forgotPassword'])->middleware('throttle:password_reset');
     Route::post('/reset-password', [AuthController::class, 'resetPassword'])->middleware('throttle:password_reset');
-    
+
     // Combining auth and throttle middlewares using an array
     Route::post('/change-password', [AuthController::class, 'changePassword'])
         ->middleware(['auth:api', 'throttle:password_reset']);
@@ -23,4 +23,3 @@ Route::prefix('auth')->group(function () {
 
     Route::post('/social-login', [AuthController::class, 'socialiteLogin'])->middleware('throttle:social_login');
 });
-

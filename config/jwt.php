@@ -92,7 +92,9 @@ return [
     |
     */
 
-    'ttl' => (int) env('JWT_TTL', 12000), // Short-lived access token: 30 minutes, 90 days is 129800
+    // Short-lived access token. The app refreshes it automatically with the
+    // refresh token, so a revoked or leaked access token stops working soon.
+    'ttl' => (int) env('JWT_TTL', 30),
 
     /*
     |--------------------------------------------------------------------------

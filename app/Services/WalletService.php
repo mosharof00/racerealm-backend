@@ -9,6 +9,7 @@ use App\Models\Event;
 use App\Models\Organization;
 use App\Models\User;
 use App\Models\Withdrawal;
+use Illuminate\Support\Facades\DB;
 
 class WalletService
 {
@@ -97,8 +98,6 @@ class WalletService
     public function requestWithdrawal(User $user, array $data): array
     {
         $org = Organization::query()->where('owner_id', $user->id)->first();
-        $availableBalanceStr = $this->calculateAvailableBalance($user, $org);
-        $availableBalance = (float) $availableBalanceStr;
 
         $amount = (float) ($data['amount'] ?? 0);
         $minAmountStr = $this->getMinWithdrawAmount();
@@ -106,10 +105,6 @@ class WalletService
 
         if ($amount < $minAmount) {
             throw new ApiException("Minimum withdrawal amount is \${$minAmountStr}.", 422);
-        }
-
-        if ($amount > $availableBalance) {
-            throw new ApiException('Withdrawal amount exceeds your available balance of $'.$availableBalanceStr.'.', 422);
         }
 
         $rawMethod = $data['payout_method'] ?? 'Bank_Transfer';
@@ -139,15 +134,26 @@ class WalletService
 
         $formattedAmount = number_format($amount, 2, '.', '');
 
-        $withdrawal = Withdrawal::create([
-            'user_id' => $user->id,
-            'organization_id' => $org?->id,
-            'amount' => $formattedAmount,
-            'currency' => $this->getCurrency(),
-            'payout_method' => $normalizedMethod,
-            'status' => 'pending',
-            'payout_details' => $payoutDetails,
-        ]);
+        // Lock the organizer while checking the balance and saving, so two
+        // requests sent together cannot both spend the same balance.
+        $withdrawal = DB::transaction(function () use ($user, $org, $amount, $formattedAmount, $normalizedMethod, $payoutDetails): Withdrawal {
+            User::query()->whereKey($user->id)->lockForUpdate()->first();
+
+            $availableBalanceStr = $this->calculateAvailableBalance($user, $org);
+            if ((int) round($amount * 100) > (int) round(((float) $availableBalanceStr) * 100)) {
+                throw new ApiException('Withdrawal amount exceeds your available balance of $'.$availableBalanceStr.'.', 422);
+            }
+
+            return Withdrawal::create([
+                'user_id' => $user->id,
+                'organization_id' => $org?->id,
+                'amount' => $formattedAmount,
+                'currency' => $this->getCurrency(),
+                'payout_method' => $normalizedMethod,
+                'status' => 'pending',
+                'payout_details' => $payoutDetails,
+            ]);
+        });
 
         return $this->formatTransaction($withdrawal);
     }
