@@ -4,12 +4,10 @@ namespace Modules\Monetization\Http\Controllers\Api;
 
 use App\Concerns\ApiResponse;
 use App\Http\Controllers\Controller;
-use Carbon\Carbon;
 use Exception;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
-use Modules\Monetization\DTOs\SubscriptionDataDTO;
 use Modules\Monetization\Models\Plan;
 use Modules\Monetization\Models\Subscription;
 use Modules\Monetization\Services\Api\AppleSubscriptionService;
@@ -129,49 +127,6 @@ class SubscriptionController extends Controller
             Log::error('Cancel Subscription Error: '.$e->getMessage());
 
             return $this->error('An error occurred while cancelling subscription');
-        }
-    }
-
-    /**
-     * Demo route to simulate a subscription for testing.
-     */
-    public function simulate(Request $request): JsonResponse
-    {
-        // Simulate still requires plan_slug because there is no real receipt to extract a product_id from
-        $request->validate([
-            'plan_slug' => 'required|string|exists:plans,slug',
-            'has_trial' => 'boolean',
-        ]);
-
-        try {
-            $plan = Plan::where('slug', $request->plan_slug)->firstOrFail();
-
-            $hasTrial = $request->boolean('has_trial', true);
-            $now = Carbon::now();
-            $trialEnd = $hasTrial ? $now->copy()->addDays(7) : null;
-            $endsAt = $hasTrial ? $trialEnd : $now->copy()->addMonth();
-
-            $mockVerifiedData = new SubscriptionDataDTO(
-                providerSubscriptionId: 'demo_sub_'.uniqid(),
-                productId: $plan->apple_product_id ?? 'demo_product',
-                startsAt: $now,
-                endsAt: $endsAt,
-                trialEndsAt: $trialEnd,
-                providerMetadata: ['is_simulation' => true]
-            );
-
-            $subscription = $this->subscriptionManager->activateSubscription(
-                $request->user(),
-                $plan,
-                'demo',
-                $mockVerifiedData
-            );
-
-            return $this->success($subscription, 'Demo subscription created successfully');
-        } catch (Exception $e) {
-            Log::error('Simulate Subscription Error: '.$e->getMessage());
-
-            return $this->error('Server error during simulation');
         }
     }
 }

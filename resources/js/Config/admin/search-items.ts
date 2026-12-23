@@ -222,27 +222,6 @@ export const globalSearchSections: GlobalSearchSection[] = [
             },
         ],
     },
-    {
-        title: 'Development',
-        items: [
-            {
-                id: 'development-chat-broadcast-tester',
-                title: 'Chat broadcast tester',
-                href: '/settings/development/chat-broadcast-tester',
-                description: 'Test WebSocket events and real-time chat broadcasting',
-                permissions: ['manage settings'],
-                roles: ['super-admin', 'admin'],
-            },
-            {
-                id: 'development-db-manager',
-                title: 'Database Manager',
-                href: '/settings/development/db-manager',
-                description: 'Manage and inspect database schemas and tables',
-                permissions: ['manage settings'],
-                roles: ['super-admin', 'admin'],
-            },
-        ],
-    },
 ];
 
 export const globalSearchItems: (GlobalSearchItem & { section: string })[] =

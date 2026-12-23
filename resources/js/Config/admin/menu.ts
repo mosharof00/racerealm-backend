@@ -1,5 +1,5 @@
 import type { InertiaLinkProps } from '@inertiajs/react';
-import { ClipboardList, Coins, FileText, FolderTree, Globe, LifeBuoy, Mail, Package, Scale, Settings, ShoppingBag, Ticket, User, Users, WrenchIcon } from 'lucide-react';
+import { ClipboardList, Coins, FileText, FolderTree, Globe, LifeBuoy, Mail, Package, Scale, Settings, ShoppingBag, Ticket, User, Users } from 'lucide-react';
 import type { ComponentType, SVGProps } from 'react';
 import { toUrl } from '@/lib/utils';
 import { dashboard } from '@/routes';
@@ -282,30 +282,6 @@ export const adminMenuSections: AdminMenuSection[] = [
                         href: '/settings/system',
                         icon: Globe,
                         permissions: [],
-                        roles: ['super-admin', 'admin'],
-                    },
-                ],
-            },
-            {
-                id: 'development-tools',
-                title: 'Development',
-                href: null,
-                icon: WrenchIcon,
-                permissions: ['manage settings'],
-                roles: ['super-admin', 'admin'],
-                children: [
-                    {
-                        id: 'development-chat-broadcast-tester',
-                        title: 'Chat broadcast tester',
-                        href: '/settings/development/chat-broadcast-tester',
-                        permissions: ['manage settings'],
-                        roles: ['super-admin', 'admin'],
-                    },
-                    {
-                        id: 'development-db-manager',
-                        title: 'Database Manager',
-                        href: '/settings/development/db-manager',
-                        permissions: ['manage settings'],
                         roles: ['super-admin', 'admin'],
                     },
                 ],

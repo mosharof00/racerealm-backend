@@ -5,7 +5,6 @@ namespace Modules\Ecommerce\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Modules\Ecommerce\Models\RewardTier;
 use Modules\Ecommerce\Services\RewardTierService;
@@ -58,24 +57,5 @@ class RewardTierApiController extends Controller
         ];
 
         return $this->success($returnData, 'Reward tiers retrieved successfully.');
-    }
-    public function fakeUpdatePoints(Request $request): JsonResponse
-    {
-        $request->validate([
-            'points' => 'required|integer|min:0',
-        ]);
-
-        /** @var User|null $participant */
-        $participant = Auth::guard('api')->user() ?? Auth::user() ?? request()->user('api') ?? request()->user();
-
-        if ($participant) {
-            $participant->points_balance = $request->points;
-            $participant->lifetime_points = $request->points;
-            $participant->save();
-
-            return $this->success(null, 'Points updated successfully.');
-        }
-
-        return $this->error('User not authenticated.', 401);
     }
 }
