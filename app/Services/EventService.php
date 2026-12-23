@@ -11,6 +11,7 @@ use App\Models\EventAttendee;
 use App\Models\Organization;
 use App\Models\PromoCode;
 use App\Models\User;
+use App\Services\Payments\StripeGateway;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Auth;
@@ -19,14 +20,16 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use Modules\Ecommerce\Models\Order;
 use Modules\Ecommerce\Services\CheckoutService;
-use Stripe\Checkout\Session;
 use Stripe\Exception\SignatureVerificationException;
-use Stripe\StripeClient;
+use Stripe\PaymentIntent;
 use Stripe\Webhook;
 
 class EventService
 {
-    public function __construct(private readonly BadgeService $badgeService) {}
+    public function __construct(
+        private readonly BadgeService $badgeService,
+        private readonly StripeGateway $stripe,
+    ) {}
 
     public function create(array $data)
     {
@@ -817,197 +820,128 @@ class EventService
             ]
         );
 
-        $stripeSecret = config('services.stripe.secret') ?? env('STRIPE_SECRET');
-        $publishableKey = config('services.stripe.key') ?? env('STRIPE_KEY');
-
-        $itemsPayload = [
-            [
-                // 'shop_item_id' => null,
-                // 'variation_id' => null,
-                'event_slug' => $event->slug,
-                'ticket_id' => $ticket?->id,
-                'name' => $event->title.' - '.($ticket?->name ?? 'Event Ticket'),
-                'sku' => 'EVT-'.strtoupper($event->slug),
-                'unit_price' => number_format($ticketPrice, 2, '.', ''),
-                // 'points_price' => 0,
-                'quantity' => 1,
-                'line_total' => number_format($ticketPrice, 2, '.', ''),
-            ],
-        ];
-
+        // Reuse the attendee's open PaymentIntent so retries never create a
+        // second payable charge for the same registration.
         $amountInCents = (int) round($finalPrice * 100);
-        if ($amountInCents <= 0) {
-            $amountInCents = 100;
-        }
-
-        $metadata = [
-            'type' => 'event_registration',
-            'checkout_token' => $checkoutToken,
-            'attendee_id' => (string) $attendee->id,
-            'event_id' => (string) $event->id,
-            'ticket_id' => (string) ($ticketId ?? ''),
-            'user_id' => (string) $user->id,
-            'promo_code_id' => (string) ($appliedPromo?->id ?? ''),
-            'subtotal' => number_format($ticketPrice, 2, '.', ''),
-            'discount_amount' => number_format($discountAmount, 2, '.', ''),
-            'tax_amount' => '0.00',
-            'shipping_amount' => '0.00',
-            'total' => number_format($finalPrice, 2, '.', ''),
-            'points_used' => '0',
-        ];
-
-        if ($stripeSecret) {
-            try {
-                $stripe = new StripeClient($stripeSecret);
-
-                // 1. Create PaymentIntent for Mobile / SDKs
-                $paymentIntent = $stripe->paymentIntents->create([
-                    'amount' => $amountInCents,
-                    'currency' => 'usd',
-                    'automatic_payment_methods' => ['enabled' => true],
-                    'metadata' => $metadata,
-                    'description' => "Event Registration #{$event->slug} (Attendee #{$attendee->id})",
-                ]);
-
-                // 2. Create Hosted Checkout Session
-                $session = $stripe->checkout->sessions->create([
-                    'payment_method_types' => ['card'],
-                    'line_items' => [[
-                        'price_data' => [
-                            'currency' => 'usd',
-                            'product_data' => [
-                                'name' => $event->title.' - '.($ticket?->name ?? 'Event Ticket'),
-                                'description' => 'Ticket for event: '.$event->title.($appliedPromo ? " (Promo: {$appliedPromo->code})" : ''),
-                            ],
-                            'unit_amount' => $amountInCents,
-                        ],
-                        'quantity' => 1,
-                    ]],
-                    'mode' => 'payment',
-                    'success_url' => url('/api/v1/events/payment/success').'?session_id={CHECKOUT_SESSION_ID}&attendee_id='.$attendee->id.($appliedPromo ? '&promo_code_id='.$appliedPromo->id : ''),
-                    'cancel_url' => url('/api/v1/events/'.$event->slug),
-                    'metadata' => $metadata,
-                    'payment_intent_data' => [
-                        'metadata' => $metadata,
-                    ],
-                ]);
-
-                return [
+        $paymentIntent = $this->reusablePaymentIntent($existing, $amountInCents)
+            ?? $this->stripe->createPaymentIntent([
+                'amount' => $amountInCents,
+                'currency' => 'usd',
+                'automatic_payment_methods' => ['enabled' => true],
+                'metadata' => [
+                    'type' => 'event_registration',
                     'checkout_token' => $checkoutToken,
-                    'payment_method' => 'stripe',
-                    'subtotal' => number_format($ticketPrice, 2, '.', ''),
-                    'discount_amount' => number_format($discountAmount, 2, '.', ''),
-                    // 'tax_amount' => '0.00',
-                    // 'shipping_amount' => '0.00',
+                    'attendee_id' => (string) $attendee->id,
+                    'event_id' => (string) $event->id,
+                    'ticket_id' => (string) ($ticketId ?? ''),
+                    'user_id' => (string) $user->id,
+                    'promo_code_id' => (string) ($appliedPromo?->id ?? ''),
                     'total' => number_format($finalPrice, 2, '.', ''),
-                    // 'points_used' => 0,
-                    'client_secret' => $paymentIntent->client_secret,
-                    'payment_intent_id' => $paymentIntent->id,
-                    'publishable_key' => $publishableKey,
-                    'checkout_url' => $session->url,
-                    // 'session_id' => $session->id,
-                    'slug' => $event->slug,
-                    'attendee_id' => $attendee->id,
-                    'is_joined' => false,
-                    'payment_required' => true,
-                    'items' => $itemsPayload,
-                ];
-            } catch (\Exception $e) {
-                Log::error('Stripe Checkout Session Error: '.$e->getMessage());
+                ],
+                'description' => "Event Registration #{$event->slug} (Attendee #{$attendee->id})",
+            ]);
 
-                return [
-                    'checkout_token' => $checkoutToken,
-                    'payment_method' => 'stripe',
-                    'subtotal' => number_format($ticketPrice, 2, '.', ''),
-                    'discount_amount' => number_format($discountAmount, 2, '.', ''),
-                    'tax_amount' => '0.00',
-                    'shipping_amount' => '0.00',
-                    'total' => number_format($finalPrice, 2, '.', ''),
-                    'points_used' => 0,
-                    'client_secret' => null,
-                    'payment_intent_id' => null,
-                    'publishable_key' => $publishableKey,
-                    'checkout_url' => url('/api/v1/events/payment/demo?attendee_id='.$attendee->id),
-                    'session_id' => null,
-                    'slug' => $event->slug,
-                    'attendee_id' => $attendee->id,
-                    'is_joined' => false,
-                    'payment_required' => true,
-                    'items' => $itemsPayload,
-                ];
-            }
-        }
+        $attendee->update([
+            'attendee_data' => array_merge($attendee->attendee_data ?? [], [
+                'payment_intent_id' => $paymentIntent->id,
+            ]),
+        ]);
 
         return [
             'checkout_token' => $checkoutToken,
             'payment_method' => 'stripe',
             'subtotal' => number_format($ticketPrice, 2, '.', ''),
             'discount_amount' => number_format($discountAmount, 2, '.', ''),
-            'tax_amount' => '0.00',
-            'shipping_amount' => '0.00',
             'total' => number_format($finalPrice, 2, '.', ''),
-            'points_used' => 0,
-            'client_secret' => null,
-            'payment_intent_id' => null,
-            'publishable_key' => $publishableKey,
-            'checkout_url' => url('/api/v1/events/payment/demo?attendee_id='.$attendee->id),
-            'session_id' => null,
+            'client_secret' => $paymentIntent->client_secret,
+            'payment_intent_id' => $paymentIntent->id,
+            'publishable_key' => $this->stripe->publishableKey(),
             'slug' => $event->slug,
             'attendee_id' => $attendee->id,
             'is_joined' => false,
             'payment_required' => true,
-            'items' => $itemsPayload,
+            'items' => [[
+                'event_slug' => $event->slug,
+                'ticket_id' => $ticket?->id,
+                'name' => $event->title.' - '.($ticket?->name ?? 'Event Ticket'),
+                'sku' => 'EVT-'.strtoupper($event->slug),
+                'unit_price' => number_format($ticketPrice, 2, '.', ''),
+                'quantity' => 1,
+                'line_total' => number_format($ticketPrice, 2, '.', ''),
+            ]],
         ];
     }
 
-    public function demoPayment(int $attendeeId): array
+    /**
+     * Called by the app after the Stripe payment sheet closes. Stripe is asked
+     * directly whether this participant's payment succeeded, so registration
+     * does not depend on the webhook arriving first. Safe to call repeatedly.
+     */
+    public function confirmPayment(string $slug, string $paymentIntentId): array
     {
-        $attendee = EventAttendee::query()->with(['event'])->findOrFail($attendeeId);
+        $event = Event::query()->where('slug', $slug)->firstOrFail();
+        /** @var User $user */
+        $user = Auth::user();
 
-        $this->markAttendeeAsRegistered($attendee);
+        $attendee = EventAttendee::query()
+            ->where('event_id', $event->id)
+            ->where('user_id', $user->id)
+            ->first();
 
-        return [
-            'attendee_id' => $attendee->id,
-            'event_slug' => $attendee->event?->slug,
-            'is_joined' => true,
-            'race_status' => 'registered',
-            'message' => 'Payment completed successfully and event joining status updated.',
-        ];
-    }
-
-    public function handleStripeSuccess(string $sessionId, int $attendeeId): array
-    {
-        $attendee = EventAttendee::query()->with(['event'])->findOrFail($attendeeId);
-
-        $stripeSecret = config('services.stripe.secret') ?? env('STRIPE_SECRET');
-        if ($stripeSecret) {
-            try {
-                $stripe = new StripeClient($stripeSecret);
-                $session = $stripe->checkout->sessions->retrieve($sessionId);
-
-                if ($session && $session->payment_status === 'paid') {
-                    $promoCodeId = (int) ($session->metadata->promo_code_id ?? request()->query('promo_code_id', 0));
-                    $this->markAttendeeAsRegistered($attendee, $promoCodeId > 0 ? $promoCodeId : null);
-                }
-            } catch (\Exception $e) {
-                Log::error('Stripe Success Verification Error: '.$e->getMessage());
-                $this->markAttendeeAsRegistered($attendee);
-            }
-        } else {
-            $this->markAttendeeAsRegistered($attendee);
+        if (! $attendee) {
+            throw new ApiException('You have not started registration for this event.', 404);
         }
 
-        $event = $attendee->event;
-        $redirectUrl = $event ? $event->generateShareLink('event') : url('/');
+        if ($attendee->race_status === 'pending_payment') {
+            if (($attendee->attendee_data['payment_intent_id'] ?? null) !== $paymentIntentId) {
+                throw new ApiException('This payment does not belong to your registration.', 422);
+            }
+
+            $paymentIntent = $this->stripe->retrievePaymentIntent($paymentIntentId);
+            $expectedCents = (int) round(((float) ($attendee->attendee_data['total'] ?? 0)) * 100);
+
+            if ((string) ($paymentIntent->metadata['attendee_id'] ?? '') !== (string) $attendee->id
+                || (int) $paymentIntent->amount !== $expectedCents) {
+                Log::warning("Payment {$paymentIntentId} does not match attendee {$attendee->id}.");
+
+                throw new ApiException('This payment does not belong to your registration.', 422);
+            }
+
+            if ($paymentIntent->status === 'succeeded') {
+                $promoCodeId = (int) ($paymentIntent->metadata['promo_code_id'] ?? 0);
+                $this->markAttendeeAsRegistered($attendee, $promoCodeId > 0 ? $promoCodeId : null);
+            } elseif ($paymentIntent->status !== 'processing') {
+                throw new ApiException('Payment was not completed.', 402);
+            }
+        }
+
+        $attendee->refresh();
+        $isJoined = $attendee->race_status !== 'pending_payment';
 
         return [
+            'slug' => $event->slug,
             'attendee_id' => $attendee->id,
-            'event_slug' => $event?->slug,
-            'is_joined' => true,
-            'race_status' => 'registered',
-            'redirect_url' => $redirectUrl,
-            'message' => 'Stripe payment verified and event joining status updated.',
+            'is_joined' => $isJoined,
+            // "processing" means Stripe accepted the payment but has not
+            // settled it; the webhook completes the registration.
+            'payment_status' => $isJoined ? 'paid' : 'processing',
+            'race_status' => $attendee->race_status,
+            'bib_number' => $attendee->bib_number,
         ];
+    }
+
+    private function reusablePaymentIntent(?EventAttendee $existing, int $amountInCents): ?PaymentIntent
+    {
+        $paymentIntentId = $existing?->attendee_data['payment_intent_id'] ?? null;
+        if (! $paymentIntentId) {
+            return null;
+        }
+
+        $paymentIntent = $this->stripe->retrievePaymentIntent($paymentIntentId);
+        $reusable = in_array($paymentIntent->status, ['requires_payment_method', 'requires_confirmation', 'requires_action'], true)
+            && (int) $paymentIntent->amount === $amountInCents;
+
+        return $reusable ? $paymentIntent : null;
     }
 
     public function handleStripeWebhook(string $payload, string $sigHeader): array
@@ -1089,9 +1023,18 @@ class EventService
             || ! empty($metadata->order_id);
     }
 
+    /**
+     * Registers a paid attendee exactly once. The app's confirm call and the
+     * Stripe webhook can arrive together, so the row is locked and re-checked.
+     */
     private function markAttendeeAsRegistered(EventAttendee $attendee, ?int $promoCodeId = null): void
     {
-        if ($attendee->race_status !== 'registered') {
+        $registered = DB::transaction(function () use ($attendee, $promoCodeId): ?EventAttendee {
+            $attendee = EventAttendee::query()->lockForUpdate()->find($attendee->id);
+            if (! $attendee || $attendee->race_status === 'registered') {
+                return null;
+            }
+
             $data = $attendee->attendee_data ?? [];
             $data['payment_status'] = 'paid';
             $data['paid_at'] = now()->toIso8601String();
@@ -1135,7 +1078,11 @@ class EventService
                 $user->increment('lifetime_points', $pointsToAward);
             }
 
-            EventJoined::dispatch($attendee);
+            return $attendee;
+        });
+
+        if ($registered) {
+            EventJoined::dispatch($registered);
         }
     }
 

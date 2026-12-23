@@ -8,7 +8,6 @@ use App\Http\Requests\Api\Event\UpdateEventRequest;
 use App\Models\Category;
 use App\Services\EventService;
 use Illuminate\Http\JsonResponse;
-use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
 class EventController extends Controller
@@ -245,40 +244,19 @@ class EventController extends Controller
         return $this->success($data, 'Participant removed successfully');
     }
 
-    public function demoPayment(Request $request): JsonResponse
+    public function confirmPayment(Request $request, string $slug): JsonResponse
     {
-        $attendeeId = (int) $request->input('attendee_id');
-        if (! $attendeeId) {
-            return $this->error('Attendee ID is required', 400);
-        }
+        $validated = $request->validate([
+            'payment_intent_id' => ['required', 'string', 'starts_with:pi_', 'max:255'],
+        ]);
 
-        $data = $this->eventService->demoPayment($attendeeId);
+        $data = $this->eventService->confirmPayment($slug, $validated['payment_intent_id']);
 
-        return $this->success($data, 'Payment processed successfully');
-    }
+        $message = $data['is_joined']
+            ? 'Payment confirmed. You have joined the event.'
+            : 'Payment is processing. Your registration will be confirmed shortly.';
 
-    public function stripeSuccess(Request $request): RedirectResponse|JsonResponse
-    {
-        $sessionId = (string) $request->input('session_id', '');
-        $attendeeId = (int) $request->input('attendee_id', 0);
-
-        if (! $sessionId || ! $attendeeId) {
-            if ($request->wantsJson()) {
-                return $this->error('Invalid payment callback parameters', 400);
-            }
-
-            return redirect()->to('/');
-        }
-
-        $data = $this->eventService->handleStripeSuccess($sessionId, $attendeeId);
-
-        if ($request->wantsJson()) {
-            return $this->success($data, 'Payment completed successfully');
-        }
-
-        $redirectUrl = $data['redirect_url'] ?? url('/app/event/share/'.($data['event_slug'] ?? ''));
-
-        return redirect()->away($redirectUrl);
+        return $this->success($data, $message);
     }
 
     public function stripeWebhook(Request $request): JsonResponse
