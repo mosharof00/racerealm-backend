@@ -321,8 +321,7 @@ class ModerationService
             ]);
 
             if ($action === 'remove' && ! $comment->trashed()) {
-                $comment->delete();
-                Post::query()->whereKey($comment->post_id)->where('comments_count', '>', 0)->decrement('comments_count');
+                app(PostService::class)->removeCommentTree($comment);
             }
 
             if ($suspendAuthor) {

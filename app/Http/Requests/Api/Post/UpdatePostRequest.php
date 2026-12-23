@@ -24,7 +24,7 @@ class UpdatePostRequest extends FormRequest
     {
         return [
             // 'club_slug' => 'nullable|string|exists:clubs,slug',
-            'caption' => 'nullable|string',
+            'caption' => 'nullable|string|max:5000',
             'external_link' => 'nullable|url|max:512',
             'images' => 'nullable|array',
             'images.*' => 'nullable|file|image|mimes:jpeg,png,jpg,gif,webp|max:10240',

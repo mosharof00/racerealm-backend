@@ -24,7 +24,7 @@ class StorePostRequest extends FormRequest
     {
         return [
             'club_slug' => 'nullable|string|exists:clubs,slug',
-            'caption' => 'nullable|string',
+            'caption' => 'nullable|string|max:5000|required_without_all:images,videos,image,video',
             'external_link' => 'nullable|url|max:512',
             'images' => 'nullable|array',
             'images.*' => 'nullable|file|image|mimes:jpeg,png,jpg,gif,webp|max:10240',
@@ -37,6 +37,8 @@ class StorePostRequest extends FormRequest
     {
         return [
             'club_slug.exists' => 'Selected club does not exist.',
+            'caption.required_without_all' => 'Write something or add a photo or video.',
+            'caption.max' => 'Posts can be up to 5000 characters.',
             'external_link.url' => 'External link must be a valid URL.',
         ];
     }

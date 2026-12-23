@@ -39,6 +39,10 @@ class PostService
             }
         }
 
+        if ($clubId && ! $this->canPostInClub($user, (int) $clubId)) {
+            throw new ApiException('Join this club before posting in it.', 403);
+        }
+
         try {
             return DB::transaction(function () use ($data, $user, $clubId) {
                 $imagePaths = [];
@@ -334,8 +338,7 @@ class PostService
         }
 
         $isAdmin = $user->hasRole('admin');
-        $ownsClub = $post->club_id !== null
-            && $post->club()->whereHas('organization', fn ($q) => $q->where('owner_id', $user->id))->exists();
+        $ownsClub = $post->club_id !== null && $this->ownsClub($user, (int) $post->club_id);
 
         if (! $isAdmin && ! $ownsClub && $post->author_id !== $user->id) {
             abort(403, 'Unauthorized action.');
@@ -478,6 +481,82 @@ class PostService
             'is_liked' => $isLiked,
             'likes_count' => $comment->likes()->count(),
         ];
+    }
+
+    /**
+     * Deletes a comment and its replies. Allowed for the comment's author,
+     * the post's author, the owner of the post's club, and admins.
+     */
+    public function deleteComment(int $commentId): array
+    {
+        /** @var User $user */
+        $user = Auth::user();
+
+        $comment = Comment::query()->with('post')->find($commentId);
+        if (! $comment || ! $comment->post) {
+            throw new ApiException('Comment not found.', 404);
+        }
+
+        $post = $comment->post;
+        $allowed = $comment->user_id === $user->id
+            || $post->author_id === $user->id
+            || $user->hasAnyRole(['admin', 'super-admin'])
+            || ($post->club_id && $this->ownsClub($user, (int) $post->club_id));
+
+        if (! $allowed) {
+            throw new ApiException('You cannot delete this comment.', 403);
+        }
+
+        $removed = $this->removeCommentTree($comment);
+
+        return [
+            'comment_id' => $commentId,
+            'comments_count' => (int) $post->fresh()->comments_count,
+            'removed' => $removed,
+        ];
+    }
+
+    /**
+     * Soft deletes a comment with its replies and lowers the post's count
+     * by as many. Returns how many comments were removed.
+     */
+    public function removeCommentTree(Comment $comment): int
+    {
+        return DB::transaction(function () use ($comment): int {
+            $ids = collect([$comment->id]);
+            $level = collect([$comment->id]);
+            while ($level->isNotEmpty()) {
+                $level = Comment::query()->whereIn('parent_id', $level)->pluck('id');
+                $ids = $ids->merge($level);
+            }
+
+            $removed = Comment::query()->whereIn('id', $ids)->delete();
+
+            $post = Post::query()->find($comment->post_id);
+            if ($post && $removed > 0) {
+                $post->update(['comments_count' => max(0, (int) $post->comments_count - $removed)]);
+            }
+
+            return $removed;
+        });
+    }
+
+    private function ownsClub(User $user, int $clubId): bool
+    {
+        return Club::query()
+            ->whereKey($clubId)
+            ->whereHas('organization', fn ($q) => $q->where('owner_id', $user->id))
+            ->exists();
+    }
+
+    private function canPostInClub(User $user, int $clubId): bool
+    {
+        return $this->ownsClub($user, $clubId)
+            || DB::table('club_members')
+                ->where('club_id', $clubId)
+                ->where('user_id', $user->id)
+                ->where('status', 'approved')
+                ->exists();
     }
 
     /**

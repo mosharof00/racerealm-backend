@@ -82,6 +82,11 @@ class PostController extends Controller
         return $this->success($result, $message);
     }
 
+    public function deleteComment(int $commentId): JsonResponse
+    {
+        return $this->success($this->postService->deleteComment($commentId), 'Comment deleted successfully.');
+    }
+
     private function formatPostData(Post $post): array
     {
         return $this->postService->formatPostRecord($post);

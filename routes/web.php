@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Web\DashboardController;
+use App\Http\Controllers\Web\SharePageController;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 use Laravel\Fortify\Features;
@@ -34,3 +35,7 @@ require __DIR__.'/Web/event.php';
 require __DIR__.'/Web/club.php';
 require __DIR__.'/Web/withdraw.php';
 require __DIR__.'/Web/moderation.php';
+
+Route::get('app/{type}/share/{identifier}', [SharePageController::class, 'show'])
+    ->whereIn('type', ['post', 'club', 'challenge'])
+    ->name('share.show');
