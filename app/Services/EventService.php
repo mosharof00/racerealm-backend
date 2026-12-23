@@ -518,7 +518,6 @@ class EventService
                 'is_free' => $ticket->is_free,
                 'is_access_open' => $ticket->is_access_open,
                 'access_code_enabled' => $ticket->access_code_enabled,
-                'access_code' => $ticket->access_code,
                 'min_per_user' => $ticket->min_per_user,
                 'max_per_user' => $ticket->max_per_user,
                 'sold_count' => $ticket->sold_count,

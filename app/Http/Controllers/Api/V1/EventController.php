@@ -128,9 +128,11 @@ class EventController extends Controller
         );
     }
 
-    public function show(string $slug): JsonResponse
+    public function show(Request $request, string $slug): JsonResponse
     {
         $event = $this->eventService->show($slug);
+        // Ticket access codes are secrets; only the owning organizer sees them.
+        $canManage = $event->organization?->owner_id === $request->user()?->id;
 
         $data = [
             'slug' => $event->slug,
@@ -167,7 +169,7 @@ class EventController extends Controller
                 'is_free' => $ticket->is_free,
                 'is_access_open' => $ticket->is_access_open,
                 'access_code_enabled' => $ticket->access_code_enabled,
-                'access_code' => $ticket->access_code,
+                'access_code' => $canManage ? $ticket->access_code : null,
                 'min_per_user' => $ticket->min_per_user,
                 'max_per_user' => $ticket->max_per_user,
                 'sold_count' => $ticket->sold_count,
