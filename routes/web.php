@@ -33,3 +33,4 @@ require __DIR__.'/Web/users.php';
 require __DIR__.'/Web/event.php';
 require __DIR__.'/Web/club.php';
 require __DIR__.'/Web/withdraw.php';
+require __DIR__.'/Web/moderation.php';

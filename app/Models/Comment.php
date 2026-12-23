@@ -40,6 +40,11 @@ class Comment extends Model
         return $this->hasMany(Comment::class, 'parent_id');
     }
 
+    public function reports(): HasMany
+    {
+        return $this->hasMany(CommentReport::class);
+    }
+
     public function likes(): MorphMany
     {
         return $this->morphMany(Like::class, 'likeable');

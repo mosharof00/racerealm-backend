@@ -40,6 +40,8 @@ class FollowService
         if ($existing) {
             $existing->delete();
             $isFollowing = false;
+        } elseif (app(ModerationService::class)->isBlockedBetween($authUser->id, $targetUser->id)) {
+            throw new ApiException('You cannot follow this user.', 403);
         } else {
             Follow::query()->create([
                 'follower_id' => $authUser->id,

@@ -234,6 +234,22 @@ class User extends Authenticatable implements JWTSubject
         return $this->hasMany(Payment::class);
     }
 
+    /**
+     * Suspending an account (any status other than active) ends every
+     * session at once; TokenService refuses new ones.
+     */
+    protected static function booted(): void
+    {
+        static::updated(function (User $user): void {
+            if ($user->wasChanged('status') && $user->status !== 'active') {
+                $user->devices()->whereNull('revoked_at')->update([
+                    'revoked_at' => now(),
+                    'refresh_token_hash' => null,
+                ]);
+            }
+        });
+    }
+
     public function devices(): HasMany
     {
         return $this->hasMany(UserDevice::class);

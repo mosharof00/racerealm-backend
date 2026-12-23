@@ -3,6 +3,7 @@
 use App\Http\Controllers\Api\User\DeviceController;
 use App\Http\Controllers\Api\User\UserController;
 use App\Http\Controllers\Api\V1\FollowController;
+use App\Http\Controllers\Api\V1\ModerationController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('user')->group(function () {
@@ -31,6 +32,9 @@ Route::prefix('user')->group(function () {
     Route::delete('/devices/{device}', [DeviceController::class, 'destroy'])->whereNumber('device')->middleware('auth:api');
     Route::post('/devices/sign-out-all', [DeviceController::class, 'destroyAll'])->middleware('auth:api');
 
+    // Blocked users
+    Route::get('/blocked-users', [ModerationController::class, 'blockedUsers'])->middleware('auth:api');
+
     // statistics
     Route::get('/statistics', [UserController::class, 'statistics'])->middleware('auth:api');
     Route::get('/activity-summary', [UserController::class, 'activitySummary'])->middleware('auth:api');
@@ -38,6 +42,8 @@ Route::prefix('user')->group(function () {
 
 Route::prefix('v1/users/{username}')->middleware('auth:api')->group(function () {
     Route::post('/follow', [FollowController::class, 'toggle']);
+    Route::post('/block', [ModerationController::class, 'block']);
+    Route::delete('/block', [ModerationController::class, 'unblock']);
     // Route::get('/follow-status', [FollowController::class, 'status']); // dont delete
     // Route::get('/followers', [FollowController::class, 'followers']); // dont delete
     // Route::get('/following', [FollowController::class, 'following']); // dont delete

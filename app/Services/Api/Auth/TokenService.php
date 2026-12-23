@@ -2,6 +2,7 @@
 
 namespace App\Services\Api\Auth;
 
+use App\Exceptions\ApiException;
 use App\Models\User;
 use App\Models\UserDevice;
 use Exception;
@@ -18,6 +19,8 @@ class TokenService
      */
     public function generateTokens(User $user, string $deviceId, ?string $deviceName = null, ?string $fcmToken = null): array
     {
+        $this->ensureCanSignIn($user);
+
         $refreshToken = bin2hex(random_bytes(32));
 
         $device = UserDevice::query()
@@ -91,6 +94,8 @@ class TokenService
             throw new Exception('User not found.');
         }
 
+        $this->ensureCanSignIn($user);
+
         // Rotate refresh token
         $newRefreshToken = bin2hex(random_bytes(32));
 
@@ -138,5 +143,12 @@ class TokenService
             'revoked_at' => now(),
             'refresh_token_hash' => null,
         ]);
+    }
+
+    private function ensureCanSignIn(User $user): void
+    {
+        if ($user->status !== null && $user->status !== 'active') {
+            throw new ApiException('This account is suspended. Please contact support.', 403);
+        }
     }
 }

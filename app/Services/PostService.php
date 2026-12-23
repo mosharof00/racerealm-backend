@@ -16,6 +16,8 @@ use Illuminate\Support\Str;
 
 class PostService
 {
+    public function __construct(private readonly ModerationService $moderation) {}
+
     public function store(array $data): Post
     {
         /** @var User|null $user */
@@ -111,6 +113,8 @@ class PostService
             ->with(['author', 'club'])
             ->where('status', 'active');
 
+        $this->moderation->applyPostVisibility($query, $user?->id);
+
         $search = $filters['query'] ?? null;
         if (! empty($search)) {
             $query->where('caption', 'like', '%'.$search.'%');
@@ -197,6 +201,11 @@ class PostService
         return [
             'slug' => $post->slug,
             'post_creator' => $postCreator,
+            'author' => $creator ? [
+                'username' => $creator->username,
+                'name' => $creator->name,
+            ] : null,
+            'is_own_post' => $authUserId !== null && $creator !== null && $authUserId === $creator->id,
             'caption' => $post->caption,
             'images' => $post->images ?? [],
             'videos' => $post->videos ?? [],
@@ -210,10 +219,26 @@ class PostService
 
     public function show(string $slug): Post
     {
-        return Post::query()
-            ->with(['author', 'club'])
-            ->where('slug', $slug)
-            ->firstOrFail();
+        return $this->findVisiblePost($slug)->load(['author', 'club']);
+    }
+
+    /**
+     * A post the signed-in user may see and interact with. Posts by people
+     * on either side of a block, and posts taken down, answer 404 as if
+     * they did not exist.
+     */
+    public function findVisiblePost(string $slug): Post
+    {
+        /** @var User|null $user */
+        $user = Auth::user();
+
+        $post = Post::query()->where('slug', $slug)->first();
+
+        if (! $post || ($user && ! $this->moderation->canSeePost($post, $user))) {
+            throw new ApiException('Post not found.', 404);
+        }
+
+        return $post;
     }
 
     public function update(string $slug, array $data): Post
@@ -309,8 +334,10 @@ class PostService
         }
 
         $isAdmin = $user->hasRole('admin');
+        $ownsClub = $post->club_id !== null
+            && $post->club()->whereHas('organization', fn ($q) => $q->where('owner_id', $user->id))->exists();
 
-        if (! $isAdmin && $post->author_id !== $user->id) {
+        if (! $isAdmin && ! $ownsClub && $post->author_id !== $user->id) {
             abort(403, 'Unauthorized action.');
         }
 
@@ -325,7 +352,7 @@ class PostService
             abort(401, 'Unauthenticated.');
         }
 
-        $post = Post::query()->where('slug', $slug)->firstOrFail();
+        $post = $this->findVisiblePost($slug);
 
         $existingLike = $post->likes()->where('user_id', $user->id)->first();
 
@@ -356,7 +383,7 @@ class PostService
             abort(401, 'Unauthenticated.');
         }
 
-        $post = Post::query()->where('slug', $slug)->firstOrFail();
+        $post = $this->findVisiblePost($slug);
 
         $content = $data['comment'] ?? $data['content'] ?? '';
         $parentId = ! empty($data['parent_id']) ? (int) $data['parent_id'] : null;
@@ -365,6 +392,7 @@ class PostService
             $parentExists = Comment::query()
                 ->where('id', $parentId)
                 ->where('post_id', $post->id)
+                ->whereNotIn('user_id', $this->moderation->blockedUserIds($user->id))
                 ->exists();
 
             if (! $parentExists) {
@@ -381,21 +409,31 @@ class PostService
 
         $post->increment('comments_count');
 
-        $comment->load(['user', 'replies.user']);
+        $comment->load('user');
 
         return $this->formatCommentRecord($comment);
     }
 
     public function listComments(string $slug, array $filters): array
     {
-        $post = Post::query()->where('slug', $slug)->firstOrFail();
+        $post = $this->findVisiblePost($slug);
 
         $perPage = isset($filters['per_page']) ? (int) $filters['per_page'] : 15;
 
+        $blockedIds = $this->moderation->blockedUserIds(Auth::id());
+        $visible = fn ($q) => $q->whereNotIn('user_id', $blockedIds)->orderBy('id');
+
         $paginator = Comment::query()
-            ->with(['user', 'replies.user', 'replies.replies.user'])
+            ->with([
+                'user',
+                'replies' => $visible,
+                'replies.user',
+                'replies.replies' => $visible,
+                'replies.replies.user',
+            ])
             ->where('post_id', $post->id)
             ->whereNull('parent_id')
+            ->whereNotIn('user_id', $blockedIds)
             ->orderBy('id', 'desc')
             ->paginate($perPage);
 
@@ -423,7 +461,7 @@ class PostService
             abort(401, 'Unauthenticated.');
         }
 
-        $comment = Comment::query()->findOrFail($commentId);
+        $comment = $this->findVisibleComment($commentId);
 
         $existingLike = $comment->likes()->where('user_id', $user->id)->first();
 
@@ -440,6 +478,25 @@ class PostService
             'is_liked' => $isLiked,
             'likes_count' => $comment->likes()->count(),
         ];
+    }
+
+    /**
+     * A comment the signed-in user may see: on a post they can see, and not
+     * written by someone on either side of a block.
+     */
+    public function findVisibleComment(int $commentId): Comment
+    {
+        $comment = Comment::query()->with('post')->find($commentId);
+        $userId = Auth::id();
+
+        if (! $comment || ! $comment->post
+            || ($userId && $this->moderation->blockedUserIds($userId)->contains($comment->user_id))) {
+            throw new ApiException('Comment not found.', 404);
+        }
+
+        $this->findVisiblePost($comment->post->slug);
+
+        return $comment;
     }
 
     protected function formatCommentRecord(Comment $comment): array
@@ -463,7 +520,9 @@ class PostService
                 'avatar' => $commenter->avatar,
             ] : null,
             'likes_count' => $comment->likes()->count(),
-            'replies_count' => $comment->replies()->count(),
+            'replies_count' => $comment->relationLoaded('replies')
+                ? $comment->replies->count()
+                : $comment->replies()->count(),
             'is_liked' => (bool) $comment->is_liked,
             'is_own_comment' => Auth::id() === $comment->user_id,
             'created_at' => $comment->created_at ? $comment->created_at->diffForHumans() : 'just now',
