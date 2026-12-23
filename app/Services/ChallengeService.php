@@ -7,6 +7,7 @@ use App\Helpers\Helper;
 use App\Models\Challenge;
 use App\Models\ChallengeParticipant;
 use App\Models\Club;
+use App\Models\ClubMember;
 use App\Models\Organization;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
@@ -323,7 +324,7 @@ class ChallengeService
             abort(401, 'Unauthenticated.');
         }
 
-        $challenge = Challenge::query()->where('slug', $slug)->firstOrFail();
+        $challenge = Challenge::query()->with('club.organization')->where('slug', $slug)->firstOrFail();
 
         $existing = ChallengeParticipant::query()
             ->where('challenge_id', $challenge->id)
@@ -331,6 +332,21 @@ class ChallengeService
             ->first();
 
         if (! $existing) {
+            if ($challenge->status !== 'active' || ($challenge->end_date && $challenge->end_date->isPast())) {
+                throw new ApiException('This challenge has ended.', 422);
+            }
+
+            $club = $challenge->club;
+            $isMember = $club && ($club->organization?->owner_id === $user->id
+                || ClubMember::query()
+                    ->where('club_id', $club->id)
+                    ->where('user_id', $user->id)
+                    ->where('status', 'approved')
+                    ->exists());
+            if (! $isMember) {
+                throw new ApiException('Join the club to take part in its challenges.', 403);
+            }
+
             ChallengeParticipant::create([
                 'challenge_id' => $challenge->id,
                 'user_id' => $user->id,

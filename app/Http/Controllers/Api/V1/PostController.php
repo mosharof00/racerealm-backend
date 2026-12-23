@@ -82,6 +82,16 @@ class PostController extends Controller
         return $this->success($result, $message);
     }
 
+    public function pin(string $slug): JsonResponse
+    {
+        return $this->success($this->postService->setPinned($slug, true), 'Post pinned.');
+    }
+
+    public function unpin(string $slug): JsonResponse
+    {
+        return $this->success($this->postService->setPinned($slug, false), 'Post unpinned.');
+    }
+
     public function deleteComment(int $commentId): JsonResponse
     {
         return $this->success($this->postService->deleteComment($commentId), 'Comment deleted successfully.');

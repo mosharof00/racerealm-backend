@@ -153,6 +153,10 @@ class PostService
         }
 
         $perPage = isset($filters['per_page']) ? (int) $filters['per_page'] : 15;
+        if (! empty($clubSlug)) {
+            // Pinned club posts first, most recently pinned on top.
+            $query->orderByRaw('pinned_at IS NULL')->orderByDesc('pinned_at');
+        }
         $posts = $query->orderBy('id', 'desc')->paginate($perPage);
 
         $postsData = collect($posts->items())
@@ -216,6 +220,8 @@ class PostService
             'likes_count' => (int) ($post->likes_count ?? 0),
             'comments_count' => (int) ($post->comments_count ?? 0),
             'is_liked' => (bool) $post->is_liked,
+            'is_pinned' => $post->pinned_at !== null,
+            'can_pin' => $club !== null && $authUserId !== null && $this->ownsClub(Auth::user(), (int) $club->id),
             'share_link' => $post->generateShareLink('post'),
             'created_at' => $post->created_at ? $post->created_at->diffForHumans() : 'just now',
         ];
@@ -484,6 +490,30 @@ class PostService
     }
 
     /**
+     * Pins or unpins a club post. Only the club's owner (or an admin) can.
+     */
+    public function setPinned(string $slug, bool $pinned): array
+    {
+        /** @var User $user */
+        $user = Auth::user();
+        $post = $this->findVisiblePost($slug);
+
+        if (! $post->club_id) {
+            throw new ApiException('Only club posts can be pinned.', 422);
+        }
+        if (! $user->hasAnyRole(['admin', 'super-admin']) && ! $this->ownsClub($user, (int) $post->club_id)) {
+            throw new ApiException('Only the club owner can pin posts.', 403);
+        }
+
+        $post->update([
+            'pinned_at' => $pinned ? now() : null,
+            'pinned_by' => $pinned ? $user->id : null,
+        ]);
+
+        return ['slug' => $post->slug, 'is_pinned' => $pinned];
+    }
+
+    /**
      * Deletes a comment and its replies. Allowed for the comment's author,
      * the post's author, the owner of the post's club, and admins.
      */
@@ -541,9 +571,12 @@ class PostService
         });
     }
 
+    /** @var array<string, bool> */
+    private array $clubOwnership = [];
+
     private function ownsClub(User $user, int $clubId): bool
     {
-        return Club::query()
+        return $this->clubOwnership["{$user->id}:{$clubId}"] ??= Club::query()
             ->whereKey($clubId)
             ->whereHas('organization', fn ($q) => $q->where('owner_id', $user->id))
             ->exists();

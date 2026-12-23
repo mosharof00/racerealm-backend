@@ -17,6 +17,8 @@ Route::prefix('v1/posts')->group(function () {
     Route::post('/comments/{commentId}/like', [PostController::class, 'toggleCommentLike'])->middleware('auth:api');
     Route::delete('/comments/{commentId}', [PostController::class, 'deleteComment'])->whereNumber('commentId')->middleware('auth:api');
     Route::post('/{slug}/report', [ModerationController::class, 'reportPost'])->middleware(['auth:api', 'throttle:20,1']);
+    Route::post('/{slug}/pin', [PostController::class, 'pin'])->middleware('auth:api');
+    Route::delete('/{slug}/pin', [PostController::class, 'unpin'])->middleware('auth:api');
     Route::post('/{slug}/hide', [ModerationController::class, 'hidePost'])->middleware('auth:api');
     Route::delete('/{slug}/hide', [ModerationController::class, 'unhidePost'])->middleware('auth:api');
     Route::post('/comments/{commentId}/report', [ModerationController::class, 'reportComment'])->whereNumber('commentId')->middleware(['auth:api', 'throttle:20,1']);

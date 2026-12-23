@@ -2,10 +2,13 @@
 
 namespace Database\Seeders;
 
+use App\Models\Challenge;
+use App\Models\Club;
 use App\Models\Event;
 use App\Models\EventAttendee;
 use App\Models\EventTicket;
 use App\Models\Organization;
+use App\Models\Post;
 use App\Models\User;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
@@ -78,6 +81,33 @@ class LocalRaceDemoSeeder extends Seeder
                     ]);
                 }
             }
+
+            $club = Club::query()->firstOrCreate(['slug' => 'local-run-club'], [
+                'organization_id' => $organization->id,
+                'name' => 'Local Run Club',
+                'location' => 'Visalia, CA',
+                'description' => 'Easy group runs every Saturday and a monthly distance challenge.',
+            ]);
+
+            Challenge::query()->firstOrCreate(['slug' => 'local-50k-month'], [
+                'club_id' => $club->id,
+                'title' => 'Local 50K Month',
+                'goal_type' => 'distance',
+                'goal_value' => 50000,
+                'start_date' => now()->subDays(3),
+                'end_date' => now()->addDays(27),
+                'status' => 'active',
+            ]);
+
+            Post::query()->firstOrCreate(['slug' => 'local-run-club-welcome'], [
+                'club_id' => $club->id,
+                'author_id' => $organizer->id,
+                'caption' => 'Welcome to Local Run Club! Saturday runs start at 7am.',
+                'post_date' => now(),
+                'status' => 'active',
+                'pinned_at' => now(),
+                'pinned_by' => $organizer->id,
+            ]);
         });
     }
 

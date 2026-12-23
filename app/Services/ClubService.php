@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\NotificationType;
 use App\Exceptions\ApiException;
 use App\Helpers\Helper;
 use App\Models\Category;
@@ -146,17 +147,17 @@ class ClubService
         $clubs = $query->latest()->paginate($perPage);
 
         $joinedClubIds = [];
+        $pendingClubIds = [];
         if ($user) {
-            $clubIds = $clubs->pluck('id')->toArray();
-            $joinedClubIds = ClubMember::query()
+            $statuses = ClubMember::query()
                 ->where('user_id', $user->id)
-                ->where('status', 'approved')
-                ->whereIn('club_id', $clubIds)
-                ->pluck('club_id')
-                ->toArray();
+                ->whereIn('club_id', $clubs->pluck('id'))
+                ->pluck('status', 'club_id');
+            $joinedClubIds = $statuses->filter(fn ($status) => $status === 'approved')->keys()->all();
+            $pendingClubIds = $statuses->filter(fn ($status) => $status === 'pending')->keys()->all();
         }
 
-        $clubsData = collect($clubs->items())->map(function ($club) use ($joinedClubIds) {
+        $clubsData = collect($clubs->items())->map(function ($club) use ($joinedClubIds, $pendingClubIds) {
             return [
                 'slug' => $club->slug,
                 'name' => $club->name,
@@ -169,6 +170,7 @@ class ClubService
                     'name' => $club->category->name,
                 ] : null,
                 'is_joined' => in_array($club->id, $joinedClubIds),
+                'is_pending' => in_array($club->id, $pendingClubIds),
             ];
         })->all();
 
@@ -187,21 +189,17 @@ class ClubService
     {
         $club = Club::query()
             ->with('category')
-            ->withCount(['members', 'challenges', 'posts'])
+            ->withCount(['members', 'challenges', 'posts' => fn ($q) => $q->where('status', 'active')])
             ->where('slug', $slug)
             ->firstOrFail();
 
         /** @var User|null $user */
         $user = Auth::user();
 
-        $isJoined = false;
-        if ($user) {
-            $isJoined = ClubMember::query()
-                ->where('club_id', $club->id)
-                ->where('user_id', $user->id)
-                ->where('status', 'approved')
-                ->exists();
-        }
+        $membership = $user
+            ? ClubMember::query()->where('club_id', $club->id)->where('user_id', $user->id)->value('status')
+            : null;
+        $isJoined = $membership === 'approved';
 
         return [
             'slug' => $club->slug,
@@ -220,6 +218,8 @@ class ClubService
             'social_links' => $club->social_links,
             'share_link' => $club->generateShareLink('club'),
             'is_joined' => $isJoined,
+            'is_pending' => $membership === 'pending',
+            'is_owner' => $user !== null && $club->organization?->owner_id === $user->id,
         ];
     }
 
@@ -349,6 +349,7 @@ class ClubService
 
         if ($existing && $existing->status === 'rejected') {
             $existing->update(['status' => 'pending']);
+            $this->notifyOwnerOfRequest($club, $user);
 
             return [
                 'club_slug' => $club->slug,
@@ -357,12 +358,13 @@ class ClubService
                 'message' => 'Join request sent successfully.',
             ];
         }
- 
+
         ClubMember::create([
             'club_id' => $club->id,
             'user_id' => $user->id,
-            'status' => 'pending'
+            'status' => 'pending',
         ]);
+        $this->notifyOwnerOfRequest($club, $user);
 
         return [
             'club_slug' => $club->slug,
@@ -375,7 +377,7 @@ class ClubService
     public function members(string $slug, string $scope = 'pending'): array
     {
         $club = Club::query()->where('slug', $slug)->firstOrFail();
-        
+
         /** @var User|null $user */
         $user = Auth::user();
         if (! $user) {
@@ -416,8 +418,8 @@ class ClubService
     public function acceptRequest(string $slug, string $username): array
     {
         $club = Club::query()->where('slug', $slug)->firstOrFail();
-        $targetUser = \App\Models\User::where('username', $username)->firstOrFail();
-        
+        $targetUser = User::where('username', $username)->firstOrFail();
+
         /** @var User|null $user */
         $user = Auth::user();
         if (! $user) {
@@ -436,6 +438,13 @@ class ClubService
             ->firstOrFail();
 
         $member->update(['status' => 'approved']);
+        $this->notifyMember(
+            $targetUser,
+            $club,
+            "You're in {$club->name}",
+            "Your request to join {$club->name} was approved.",
+            'club_join_approved',
+        );
 
         return [
             'message' => 'Member approved successfully.',
@@ -445,8 +454,8 @@ class ClubService
     public function rejectRequest(string $slug, string $username): array
     {
         $club = Club::query()->where('slug', $slug)->firstOrFail();
-        $targetUser = \App\Models\User::where('username', $username)->firstOrFail();
-        
+        $targetUser = User::where('username', $username)->firstOrFail();
+
         /** @var User|null $user */
         $user = Auth::user();
         if (! $user) {
@@ -465,6 +474,13 @@ class ClubService
             ->firstOrFail();
 
         $member->update(['status' => 'rejected']);
+        $this->notifyMember(
+            $targetUser,
+            $club,
+            'Club request declined',
+            "Your request to join {$club->name} was declined.",
+            'club_join_declined',
+        );
 
         return [
             'message' => 'Request rejected successfully.',
@@ -474,8 +490,8 @@ class ClubService
     public function removeMember(string $slug, string $username): array
     {
         $club = Club::query()->where('slug', $slug)->firstOrFail();
-        $targetUser = \App\Models\User::where('username', $username)->firstOrFail();
-        
+        $targetUser = User::where('username', $username)->firstOrFail();
+
         /** @var User|null $user */
         $user = Auth::user();
         if (! $user) {
@@ -498,5 +514,34 @@ class ClubService
         return [
             'message' => 'Member removed successfully.',
         ];
+    }
+
+    private function notifyOwnerOfRequest(Club $club, User $requester): void
+    {
+        $owner = $club->organization?->owner;
+        if (! $owner) {
+            return;
+        }
+
+        $this->notifyMember(
+            $owner,
+            $club,
+            'New join request',
+            "{$requester->name} wants to join {$club->name}.",
+            'club_join_request',
+        );
+    }
+
+    private function notifyMember(User $user, Club $club, string $title, string $body, string $kind): void
+    {
+        NotificationService::send(
+            user: $user,
+            type: NotificationType::CommunityActivity,
+            title: $title,
+            body: $body,
+            pushTitle: $title,
+            pushBody: $body,
+            data: ['type' => $kind, 'club_slug' => $club->slug],
+        );
     }
 }
