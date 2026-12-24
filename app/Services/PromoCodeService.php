@@ -11,6 +11,7 @@ use App\Models\User;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 
 class PromoCodeService
 {
@@ -129,10 +130,7 @@ class PromoCodeService
                 ]);
 
                 if ($data['apply_to'] !== 'all' && ! empty($data['event_slugs'])) {
-                    $eventIds = Event::query()
-                        ->whereIn('slug', $data['event_slugs'])
-                        ->pluck('id');
-                    $promo->events()->attach($eventIds);
+                    $promo->events()->attach($this->ownedEventIds($org, $data['event_slugs']));
                 }
 
                 return $promo->load('events');
@@ -164,7 +162,7 @@ class PromoCodeService
             ->firstOrFail();
 
         try {
-            return DB::transaction(function () use ($promo, $data) {
+            return DB::transaction(function () use ($org, $promo, $data) {
                 $updateData = [];
 
                 if (isset($data['name'])) {
@@ -188,10 +186,7 @@ class PromoCodeService
                 if ($applyTo === 'all') {
                     $promo->events()->detach();
                 } elseif (isset($data['event_slugs'])) {
-                    $eventIds = Event::query()
-                        ->whereIn('slug', $data['event_slugs'])
-                        ->pluck('id');
-                    $promo->events()->sync($eventIds);
+                    $promo->events()->sync($this->ownedEventIds($org, $data['event_slugs']));
                 }
 
                 return $promo->fresh('events');
@@ -214,42 +209,50 @@ class PromoCodeService
         return (bool) $promo->delete();
     }
 
-    public function validate(string $code, ?string $eventSlug = null): array
+    /**
+     * Checks a code for one event and, when a ticket is given, prices it.
+     * Nothing is used up here: a use is counted only when a registration
+     * completes (free join, or a confirmed payment).
+     */
+    public function validate(string $code, string $eventSlug, ?int $ticketId = null): array
     {
-        $promo = $this->resolvePromoCode($code, $eventSlug);
+        $event = Event::query()->where('slug', $eventSlug)->where('status', 'publish')->first();
+        if (! $event) {
+            throw new ApiException('Event not found.', 404);
+        }
+
+        $promo = $this->resolveForEvent($code, $event);
+
+        $ticket = $ticketId
+            ? $event->tickets()->where('id', $ticketId)->first()
+            : $event->tickets()->first();
+        if ($ticketId && ! $ticket) {
+            throw new ApiException('Selected ticket is invalid for this event', 400);
+        }
+
+        $price = $ticket && ! $ticket->is_free ? (float) $ticket->price : 0.0;
+        $discount = $this->discountFor($promo, $price);
 
         return [
             'code' => $promo->code,
             'discount_type' => $promo->discount_type,
             'discount_value' => (string) $promo->discount_value,
             'is_valid' => true,
-            'apply_to' => $promo->apply_to,
-            'events' => $promo->events->map(fn (Event $event) => [
-                'slug' => $event->slug,
-                'title' => $event->title,
-            ])->all(),
+            'original_price' => number_format($price, 2, '.', ''),
+            'discount_amount' => number_format($discount, 2, '.', ''),
+            'final_price' => number_format(max(0.0, $price - $discount), 2, '.', ''),
         ];
     }
 
-    public function apply(string $code, ?string $eventSlug = null): array
-    {
-        $promo = $this->resolvePromoCode($code, $eventSlug);
-
-        $promo->increment('used_count');
-
-        return [
-            'code' => $promo->code,
-            'discount_type' => $promo->discount_type,
-            'discount_value' => (string) $promo->discount_value,
-            'applied' => true,
-            'used_count' => (int) $promo->fresh()->used_count,
-        ];
-    }
-
-    private function resolvePromoCode(string $code, ?string $eventSlug = null): PromoCode
+    /**
+     * The code a participant typed, if it belongs to the event's organizer,
+     * is active and covers this event.
+     */
+    public function resolveForEvent(string $code, Event $event): PromoCode
     {
         $promo = PromoCode::query()
             ->with('events')
+            ->where('organization_id', $event->organization_id)
             ->where('code', strtoupper(trim($code)))
             ->first();
 
@@ -261,14 +264,57 @@ class PromoCodeService
             throw new ApiException('This promo code is expired or inactive.', 422);
         }
 
-        if ($eventSlug && $promo->apply_to !== 'all') {
-            $appliesToEvent = $promo->events->contains(fn (Event $e) => $e->slug === $eventSlug);
-            if (! $appliesToEvent) {
-                throw new ApiException('This promo code does not apply to this event.', 422);
-            }
+        if ($promo->apply_to !== 'all' && ! $promo->events->contains('id', $event->id)) {
+            throw new ApiException('This promo code does not apply to this event.', 422);
         }
 
         return $promo;
+    }
+
+    public function discountFor(PromoCode $promo, float $price): float
+    {
+        $discount = $promo->discount_type === 'percentage'
+            ? $price * ((float) $promo->discount_value / 100)
+            : (float) $promo->discount_value;
+
+        return round(min($price, max(0.0, $discount)), 2);
+    }
+
+    /**
+     * Counts one use, only while uses remain. Returns false when the code
+     * ran out, so two last-moment registrations cannot both use it.
+     */
+    public function claimUse(PromoCode $promo): bool
+    {
+        return PromoCode::query()
+            ->whereKey($promo->id)
+            ->where(fn ($q) => $q->whereNull('max_uses')->orWhereColumn('used_count', '<', 'max_uses'))
+            ->increment('used_count') > 0;
+    }
+
+    /**
+     * Event ids for the given slugs, all of which must belong to the
+     * organizer's own organization.
+     *
+     * @param  array<int, string>  $slugs
+     * @return array<int, int>
+     */
+    private function ownedEventIds(Organization $org, array $slugs): array
+    {
+        $slugs = array_values(array_unique($slugs));
+        $ids = Event::query()
+            ->where('organization_id', $org->id)
+            ->whereIn('slug', $slugs)
+            ->pluck('id')
+            ->all();
+
+        if (count($ids) !== count($slugs)) {
+            throw ValidationException::withMessages([
+                'event_slugs' => ['You can only choose your own events.'],
+            ]);
+        }
+
+        return $ids;
     }
 
     public function formatPromoCode(PromoCode $promo): array

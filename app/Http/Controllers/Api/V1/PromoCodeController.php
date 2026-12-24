@@ -62,29 +62,25 @@ class PromoCodeController extends Controller
     {
         $request->validate([
             'code' => 'required|string|max:50',
-            'event_slug' => 'nullable|string',
+            'event_slug' => 'required|string',
+            'ticket_id' => 'nullable|integer',
         ]);
 
         $result = $this->promoCodeService->validate(
             $request->input('code'),
-            $request->input('event_slug')
+            $request->input('event_slug'),
+            $request->integer('ticket_id') ?: null,
         );
 
         return $this->success($result, 'Promo code is valid.');
     }
 
+    /**
+     * Kept for older app builds. It only checks the code: a use is counted
+     * when the registration completes, never here.
+     */
     public function apply(Request $request): JsonResponse
     {
-        $request->validate([
-            'code' => 'required|string|max:50',
-            'event_slug' => 'nullable|string',
-        ]);
-
-        $result = $this->promoCodeService->apply(
-            $request->input('code'),
-            $request->input('event_slug')
-        );
-
-        return $this->success($result, 'Promo code applied successfully.');
+        return $this->validate($request);
     }
 }

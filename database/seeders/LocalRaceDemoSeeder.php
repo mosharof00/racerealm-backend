@@ -9,6 +9,7 @@ use App\Models\EventAttendee;
 use App\Models\EventTicket;
 use App\Models\Organization;
 use App\Models\Post;
+use App\Models\PromoCode;
 use App\Models\User;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
@@ -134,6 +135,7 @@ class LocalRaceDemoSeeder extends Seeder
             }
 
             $this->seedShop($runners[0]);
+            $this->seedPromoCodes($organization);
 
             $club = Club::query()->firstOrCreate(['slug' => 'local-run-club'], [
                 'organization_id' => $organization->id,
@@ -162,6 +164,69 @@ class LocalRaceDemoSeeder extends Seeder
                 'pinned_by' => $organizer->id,
             ]);
         });
+    }
+
+    /**
+     * An upcoming paid race with two codes: RUNFREE makes it free (so it can
+     * be joined without Stripe keys) and LOCAL10 takes 10% off any of the
+     * organizer's events. Each run reopens the race and resets the codes.
+     */
+    private function seedPromoCodes(Organization $organization): void
+    {
+        $event = Event::query()->updateOrCreate(['slug' => 'local-winter-half'], [
+            'organization_id' => $organization->id,
+            'title' => 'Local Winter Half',
+            'type' => 'physical',
+            'distance_meters' => 21097,
+            'start_date' => now()->addWeeks(3),
+            'end_date' => now()->addWeeks(3),
+            'location_name' => 'Visalia, CA',
+            'status' => 'publish',
+            'visibility' => 'public',
+        ]);
+
+        $event->attendees()->delete();
+        EventTicket::query()->updateOrCreate([
+            'event_id' => $event->id,
+            'name' => 'Half marathon entry',
+        ], [
+            'price' => '30.00',
+            'quantity' => 100,
+            'sold_count' => 0,
+            'is_free' => false,
+            'is_access_open' => true,
+        ]);
+
+        $free = PromoCode::withTrashed()->updateOrCreate(['code' => 'RUNFREE'], [
+            'organization_id' => $organization->id,
+            'name' => 'Club members',
+            'slug' => 'runfree',
+            'discount_type' => 'percentage',
+            'discount_value' => '100',
+            'max_uses' => 50,
+            'used_count' => 0,
+            'start_date' => now()->subDay(),
+            'end_date' => now()->addMonths(2),
+            'apply_to' => 'single',
+            'status' => 'active',
+            'deleted_at' => null,
+        ]);
+        $free->events()->sync([$event->id]);
+
+        PromoCode::withTrashed()->updateOrCreate(['code' => 'LOCAL10'], [
+            'organization_id' => $organization->id,
+            'name' => 'Ten percent off',
+            'slug' => 'local10',
+            'discount_type' => 'percentage',
+            'discount_value' => '10',
+            'max_uses' => 100,
+            'used_count' => 0,
+            'start_date' => now()->subDay(),
+            'end_date' => now()->addMonths(2),
+            'apply_to' => 'all',
+            'status' => 'active',
+            'deleted_at' => null,
+        ])->events()->detach();
     }
 
     private function createUser(string $name, string $role, string $guard, string $password): User

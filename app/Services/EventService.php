@@ -30,6 +30,7 @@ class EventService
     public function __construct(
         private readonly BadgeService $badgeService,
         private readonly StripeGateway $stripe,
+        private readonly PromoCodeService $promoCodes,
     ) {}
 
     public function create(array $data)
@@ -896,35 +897,8 @@ class EventService
         $appliedPromo = null;
 
         if (! empty($data['promo_code'])) {
-            $promoCodeStr = strtoupper(trim($data['promo_code']));
-            $promo = PromoCode::query()
-                ->with('events')
-                ->where('code', $promoCodeStr)
-                ->first();
-
-            if (! $promo) {
-                throw new ApiException('Invalid promo code.', 404);
-            }
-
-            if (! $promo->isValid()) {
-                throw new ApiException('This promo code is expired or inactive.', 422);
-            }
-
-            if ($promo->apply_to !== 'all') {
-                $appliesToEvent = $promo->events->contains(fn (Event $e) => $e->slug === $event->slug);
-                if (! $appliesToEvent) {
-                    throw new ApiException('This promo code does not apply to this event.', 422);
-                }
-            }
-
-            if ($promo->discount_type === 'percentage') {
-                $discountAmount = $ticketPrice * (((float) $promo->discount_value) / 100);
-            } else {
-                $discountAmount = (float) $promo->discount_value;
-            }
-
-            $discountAmount = min($ticketPrice, $discountAmount);
-            $appliedPromo = $promo;
+            $appliedPromo = $this->promoCodes->resolveForEvent((string) $data['promo_code'], $event);
+            $discountAmount = $this->promoCodes->discountFor($appliedPromo, $ticketPrice);
         }
 
         $finalPrice = max(0.0, $ticketPrice - $discountAmount);
@@ -934,6 +908,10 @@ class EventService
         $bibNumber = $existing?->bib_number;
 
         if ($isFree) {
+            if ($appliedPromo && ! $this->promoCodes->claimUse($appliedPromo)) {
+                throw new ApiException('This promo code has reached its usage limit.', 422);
+            }
+
             $attendeeData['payment_method'] = 'free';
             $attendeeData['payment_status'] = 'paid';
             $attendeeData['subtotal'] = number_format($ticketPrice, 2, '.', '');
@@ -953,10 +931,6 @@ class EventService
 
             if ($ticketId) {
                 $event->tickets()->where('id', $ticketId)->increment('sold_count');
-            }
-
-            if ($appliedPromo) {
-                $appliedPromo->increment('used_count');
             }
 
             // Award points assigned to the event/ticket

@@ -4,6 +4,7 @@ namespace App\Http\Requests\Api\PromoCode;
 
 use Illuminate\Contracts\Validation\ValidationRule;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Validator;
 
 class UpdatePromoCodeRequest extends FormRequest
 {
@@ -15,6 +16,13 @@ class UpdatePromoCodeRequest extends FormRequest
     /**
      * @return array<string, ValidationRule|array<mixed>|string>
      */
+    protected function prepareForValidation(): void
+    {
+        if (is_string($this->input('code'))) {
+            $this->merge(['code' => strtoupper(trim($this->input('code')))]);
+        }
+    }
+
     public function rules(): array
     {
         return [
@@ -29,6 +37,17 @@ class UpdatePromoCodeRequest extends FormRequest
             'event_slugs' => 'nullable|array',
             'event_slugs.*' => 'string|exists:events,slug',
             'status' => 'nullable|string|in:active,inactive,expired',
+        ];
+    }
+
+    public function after(): array
+    {
+        return [
+            function (Validator $validator): void {
+                if ($this->input('discount_type') === 'percentage' && (float) $this->input('discount_value') > 100) {
+                    $validator->errors()->add('discount_value', 'A percentage discount cannot be more than 100%.');
+                }
+            },
         ];
     }
 }

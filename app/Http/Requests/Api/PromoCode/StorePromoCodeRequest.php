@@ -16,6 +16,13 @@ class StorePromoCodeRequest extends FormRequest
     /**
      * @return array<string, ValidationRule|array<mixed>|string>
      */
+    protected function prepareForValidation(): void
+    {
+        if (is_string($this->input('code'))) {
+            $this->merge(['code' => strtoupper(trim($this->input('code')))]);
+        }
+    }
+
     public function rules(): array
     {
         return [
@@ -51,6 +58,9 @@ class StorePromoCodeRequest extends FormRequest
             function (Validator $validator): void {
                 if ($this->input('apply_to') === 'single' && count((array) $this->input('event_slugs', [])) > 1) {
                     $validator->errors()->add('event_slugs', 'Select a event.');
+                }
+                if ($this->input('discount_type') === 'percentage' && (float) $this->input('discount_value') > 100) {
+                    $validator->errors()->add('discount_value', 'A percentage discount cannot be more than 100%.');
                 }
             },
         ];
