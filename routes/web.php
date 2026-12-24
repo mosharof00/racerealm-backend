@@ -37,5 +37,5 @@ require __DIR__.'/Web/withdraw.php';
 require __DIR__.'/Web/moderation.php';
 
 Route::get('app/{type}/share/{identifier}', [SharePageController::class, 'show'])
-    ->whereIn('type', ['post', 'club', 'challenge'])
+    ->whereIn('type', ['post', 'club', 'challenge', 'event'])
     ->name('share.show');

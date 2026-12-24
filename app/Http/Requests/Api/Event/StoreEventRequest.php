@@ -37,6 +37,19 @@ class StoreEventRequest extends FormRequest
             'has_access_code' => 'nullable|in:true,false',
             'access_code' => 'nullable|required_if:has_access_code,true|string|min:4|max:255',
 
+            // Several tickets at once (replaces the single ticket_* fields).
+            'tickets' => 'nullable|array|min:1|max:10',
+            'tickets.*.id' => 'nullable|integer',
+            'tickets.*.name' => 'required_with:tickets|string|max:255',
+            'tickets.*.is_free' => 'nullable|in:true,false,1,0',
+            'tickets.*.price' => 'nullable|required_if:tickets.*.is_free,false,0|numeric|min:0',
+            'tickets.*.quantity' => 'required_with:tickets|integer|min:1',
+            'tickets.*.is_access_open' => 'nullable|in:true,false,1,0',
+            'tickets.*.access_code_enabled' => 'nullable|in:true,false,1,0',
+            'tickets.*.access_code' => 'nullable|required_if:tickets.*.access_code_enabled,true,1|string|min:4|max:255',
+            'tickets.*.min_per_user' => 'nullable|integer|min:1',
+            'tickets.*.max_per_user' => 'nullable|integer|min:1',
+
             // Ticket Details
             'ticket_name' => 'nullable|string|max:255',
             'ticket_price' => 'nullable|numeric|min:0',
@@ -92,6 +105,11 @@ class StoreEventRequest extends FormRequest
         return [
             'access_code.required_if' => 'Enter the access code participants will use to join.',
             'access_code.min' => 'The access code needs at least 4 characters.',
+            'tickets.*.name.required_with' => 'Give every ticket a name.',
+            'tickets.*.price.required_if' => 'Enter a price for each paid ticket.',
+            'tickets.*.quantity.required_with' => 'Enter how many of each ticket are available.',
+            'tickets.*.access_code.required_if' => 'Enter the access code for each ticket that needs one.',
+            'tickets.*.access_code.min' => 'Access codes need at least 4 characters.',
             'ticket_total_quantity.required_with' => 'Enter how many tickets are available.',
         ];
     }

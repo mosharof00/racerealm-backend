@@ -9,6 +9,7 @@ use App\Models\Category;
 use App\Services\EventService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 
 class EventController extends Controller
 {
@@ -42,6 +43,7 @@ class EventController extends Controller
             'start_date' => $event->start_date?->toIso8601String(),
             'end_date' => $event->end_date?->toIso8601String(),
             'location_name' => $event->location_name,
+            'share_link' => $event->generateShareLink('event'),
             'latitude' => $event->latitude,
             'longitude' => $event->longitude,
             'cover_url' => $event->cover_url,
@@ -79,6 +81,13 @@ class EventController extends Controller
 
     public function list(Request $request): JsonResponse
     {
+        $request->validate([
+            'scope' => 'nullable|string|max:30',
+            'query' => 'nullable|string|max:100',
+            'type' => 'nullable|in:physical,online,hybrid',
+            'category' => 'nullable|string|max:100',
+            'per_page' => 'nullable|integer|min:1|max:50',
+        ]);
         $params = $request->all();
 
         // Default scope based on role when not explicitly provided
@@ -151,6 +160,7 @@ class EventController extends Controller
             'start_date' => $event->start_date?->toIso8601String(),
             'end_date' => $event->end_date?->toIso8601String(),
             'location_name' => $event->location_name,
+            'share_link' => $event->generateShareLink('event'),
             'latitude' => $event->latitude,
             'longitude' => $event->longitude,
             'cover_url' => $event->cover_url,
@@ -184,6 +194,21 @@ class EventController extends Controller
         ];
 
         return $this->success($data, 'Event retrieved successfully');
+    }
+
+    public function duplicate(string $slug): JsonResponse
+    {
+        return $this->success($this->eventService->duplicate($slug), 'Draft copy created', 201);
+    }
+
+    public function exportParticipants(string $slug): Response
+    {
+        $csv = $this->eventService->participantsCsv($slug);
+
+        return response($csv, 200, [
+            'Content-Type' => 'text/csv; charset=UTF-8',
+            'Content-Disposition' => 'attachment; filename="'.$slug.'-participants.csv"',
+        ]);
     }
 
     public function participantShow(string $slug): JsonResponse
@@ -291,6 +316,7 @@ class EventController extends Controller
             'start_date' => $event->start_date?->toIso8601String(),
             'end_date' => $event->end_date?->toIso8601String(),
             'location_name' => $event->location_name,
+            'share_link' => $event->generateShareLink('event'),
             'latitude' => $event->latitude,
             'longitude' => $event->longitude,
             'cover_url' => $event->cover_url,

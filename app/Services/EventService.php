@@ -17,6 +17,7 @@ use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Modules\Ecommerce\Models\Order;
 use Modules\Ecommerce\Services\CheckoutService;
@@ -131,7 +132,9 @@ class EventService
                     'sections' => $sectionsData,
                 ]);
 
-                if (! empty($data['ticket_name']) || isset($data['ticket_price']) || isset($data['is_free']) || isset($data['ticket_total_quantity'])) {
+                if (! empty($data['tickets'])) {
+                    $this->syncTickets($event, $data['tickets']);
+                } elseif (! empty($data['ticket_name']) || isset($data['ticket_price']) || isset($data['is_free']) || isset($data['ticket_total_quantity'])) {
                     $event->tickets()->create([
                         'name' => ! empty($data['ticket_name']) ? $data['ticket_name'] : 'General Ticket',
                         'price' => $data['ticket_price'] ?? 0,
@@ -170,6 +173,7 @@ class EventService
         $filterScope = $filters['scope'] ?? null;
         $isOrganizerSelf = $filterScope === 'organizerself';
         $isJoined = in_array($filterScope, ['joined', 'only_me_joined', 'my_events', 'me'], true);
+        $isDiscover = $filterScope === 'discover';
 
         if ($isOrganizerSelf) {
             $user = Auth::user();
@@ -195,8 +199,30 @@ class EventService
             }
         }
 
+        if ($isDiscover) {
+            // What any participant may find: public, published, not over.
+            $query->where('status', 'publish')
+                ->where('visibility', 'public')
+                ->where(fn ($q) => $q->whereNull('end_date')->orWhere('end_date', '>=', now()->startOfDay()));
+
+            if (! empty($filters['type'])) {
+                $query->where('type', $filters['type']);
+            }
+
+            if (! empty($filters['category'])) {
+                $query->whereHas('category', fn ($q) => $q->where('slug', $filters['category']));
+            }
+        }
+
         if (! empty($filters['query'])) {
-            $query->where('title', 'like', '%'.$filters['query'].'%');
+            // Case-insensitive on every database (Postgres LIKE is not).
+            $term = '%'.mb_strtolower(trim((string) $filters['query'])).'%';
+            $query->where(function ($q) use ($term, $isDiscover): void {
+                $q->whereRaw('LOWER(title) LIKE ?', [$term]);
+                if ($isDiscover) {
+                    $q->orWhereRaw('LOWER(location_name) LIKE ?', [$term]);
+                }
+            });
         }
 
         if (! empty($filters['status']) && $filters['status'] !== 'all') {
@@ -207,7 +233,13 @@ class EventService
             }
         }
 
-        $events = $query->latest()->paginate($filters['per_page'] ?? 15);
+        if ($isDiscover) {
+            $query->with('category')->orderBy('start_date')->orderBy('id');
+        } else {
+            $query->latest();
+        }
+
+        $events = $query->paginate(min((int) ($filters['per_page'] ?? 15), 50));
 
         $events->getCollection()->transform(function ($event) {
             $totalAttendees = (int) ($event->attendees_count ?? 0);
@@ -225,11 +257,21 @@ class EventService
                 'end_date' => $event->end_date,
                 'total_participant' => $totalAttendees,
                 'complete_parcentage' => $percentage,
+                'type' => $event->type,
+                'category' => $event->relationLoaded('category') ? $event->category?->name : null,
+                'distance_meters' => $event->distance_meters,
+                'is_free' => (bool) ($event->tickets->first()->is_free ?? true),
             ];
         });
 
         $returnData = [
             'events' => $events->items(),
+            'pagination' => [
+                'total' => $events->total(),
+                'per_page' => $events->perPage(),
+                'current_page' => $events->currentPage(),
+                'last_page' => $events->lastPage(),
+            ],
         ];
 
         return $returnData;
@@ -496,6 +538,7 @@ class EventService
             'start_date' => $event->start_date?->toIso8601String(),
             'end_date' => $event->end_date?->toIso8601String(),
             'location_name' => $event->location_name,
+            'share_link' => $event->generateShareLink('event'),
             'latitude' => $event->latitude,
             'longitude' => $event->longitude,
             'cover_url' => $event->cover_url,
@@ -541,16 +584,23 @@ class EventService
         $eventSlug = $filters['event_slug'] ?? null;
         $event = null;
 
+        // Runner details are personal data: only the event's organizer (or an
+        // admin) may see them.
+        $isAdmin = $user?->hasAnyRole(['admin', 'super-admin']) ?? false;
+        $organizationId = $user ? Organization::query()->where('owner_id', $user->id)->value('id') : null;
+
         if ($eventSlug) {
             $event = Event::query()->where('slug', $eventSlug)->firstOrFail();
-            $query->where('event_id', $event->id);
-        } else {
-            $organizationId = Organization::query()->where('owner_id', $user->id)->value('id');
-            if ($organizationId) {
-                $query->whereHas('event', function ($eq) use ($organizationId) {
-                    $eq->where('organization_id', $organizationId);
-                });
+            if (! $isAdmin && (! $organizationId || (int) $event->organization_id !== (int) $organizationId)) {
+                throw new ApiException('Unauthorized to view participants for this event', 403);
             }
+            $query->where('event_id', $event->id);
+        } elseif ($organizationId) {
+            $query->whereHas('event', function ($eq) use ($organizationId) {
+                $eq->where('organization_id', $organizationId);
+            });
+        } elseif (! $isAdmin) {
+            $query->whereNull('event_attendees.id');
         }
 
         $search = $filters['query'] ?? null;
@@ -628,6 +678,134 @@ class EventService
                 'last_page' => $paginated->lastPage(),
             ],
         ];
+    }
+
+    /**
+     * The event, when the signed-in user organizes it or is an admin.
+     */
+    private function managedEvent(string $slug): Event
+    {
+        $event = Event::query()->where('slug', $slug)->firstOrFail();
+        $user = Auth::user();
+        $isAdmin = $user?->hasAnyRole(['admin', 'super-admin']) ?? false;
+        $organizationId = $user ? Organization::query()->where('owner_id', $user->id)->value('id') : null;
+
+        if (! $isAdmin && (! $organizationId || (int) $event->organization_id !== (int) $organizationId)) {
+            throw new ApiException('Unauthorized to manage this event', 403);
+        }
+
+        return $event;
+    }
+
+    /**
+     * A draft copy of the event with its tickets, ready to edit and publish.
+     * Runners, results and sales are not copied.
+     *
+     * @return array<string, mixed>
+     */
+    public function duplicate(string $slug): array
+    {
+        $source = $this->managedEvent($slug)->load('tickets');
+
+        return DB::transaction(function () use ($source): array {
+            $title = Str::limit('Copy of '.$source->title, 250, '');
+            $copy = Event::query()->create([
+                ...$source->only([
+                    'organization_id', 'description', 'type', 'category_id', 'distance_meters',
+                    'start_date', 'end_date', 'location_name', 'latitude', 'longitude', 'cover_url',
+                    'auto_assign_race_bib', 'visibility', 'required_attendee_info', 'reminder',
+                    'has_recurrence', 'sections',
+                ]),
+                'title' => $title,
+                'slug' => Helper::makeSlug($title, 'events'),
+                'status' => 'draft',
+                'is_featured' => false,
+            ]);
+
+            foreach ($source->tickets as $ticket) {
+                $copy->tickets()->create([
+                    ...$ticket->only([
+                        'name', 'price', 'quantity', 'is_free', 'is_access_open',
+                        'access_code_enabled', 'access_code', 'min_per_user', 'max_per_user', 'points_awarded',
+                    ]),
+                    'sold_count' => 0,
+                ]);
+            }
+
+            return ['slug' => $copy->slug, 'title' => $copy->title, 'status' => $copy->status];
+        });
+    }
+
+    /**
+     * The event's registered runners as CSV, for the organizer's records.
+     */
+    public function participantsCsv(string $slug): string
+    {
+        $event = $this->managedEvent($slug);
+        $attendees = $event->attendees()
+            ->with(['user', 'ticket'])
+            ->where('race_status', '!=', 'pending_payment')
+            ->orderBy('id')
+            ->get();
+
+        $standard = ['first_name', 'last_name', 'email', 'phone_number', 'gender', 'age', 'date_of_birth'];
+        $hidden = ['payment_method', 'payment_status', 'checkout_token', 'subtotal', 'discount_amount', 'total',
+            'promo_code', 'promo_code_id', 'paid_at', 'payment_intent_id', 'stripe_payment_intent_id', 'name'];
+        $extra = $attendees
+            ->flatMap(fn (EventAttendee $a): array => array_keys($a->attendee_data ?? []))
+            ->unique()
+            ->reject(fn (string $key): bool => in_array($key, [...$standard, ...$hidden], true))
+            ->values()
+            ->all();
+
+        $rows = [[
+            'Bib', 'First name', 'Last name', 'Email', 'Phone', 'Gender', 'Age', 'Date of birth',
+            'Username', 'Ticket', 'Status', 'Payment', 'Paid', 'Promo code', 'Registered at', ...$extra,
+        ]];
+
+        foreach ($attendees as $attendee) {
+            $data = $attendee->attendee_data ?? [];
+            $user = $attendee->user;
+            $rows[] = [
+                $attendee->bib_number,
+                $data['first_name'] ?? $user?->first_name,
+                $data['last_name'] ?? $user?->last_name,
+                $data['email'] ?? $user?->email,
+                $data['phone_number'] ?? null,
+                $data['gender'] ?? null,
+                $data['age'] ?? null,
+                $data['date_of_birth'] ?? null,
+                $user?->username,
+                $attendee->ticket?->name,
+                $attendee->race_status,
+                $data['payment_method'] ?? null,
+                $data['total'] ?? null,
+                $data['promo_code'] ?? null,
+                $attendee->registered_at?->toIso8601String(),
+                ...array_map(fn (string $key): mixed => $data[$key] ?? null, $extra),
+            ];
+        }
+
+        $stream = fopen('php://temp', 'r+');
+        foreach ($rows as $row) {
+            fputcsv($stream, array_map($this->csvCell(...), $row), escape: '');
+        }
+        rewind($stream);
+        $csv = (string) stream_get_contents($stream);
+        fclose($stream);
+
+        return $csv;
+    }
+
+    /**
+     * Text for one CSV cell; a leading = + - @ is neutralised so a
+     * spreadsheet never runs a runner's answer as a formula.
+     */
+    private function csvCell(mixed $value): string
+    {
+        $text = is_array($value) ? implode(', ', array_map('strval', $value)) : (string) ($value ?? '');
+
+        return preg_match('/^[=+\-@\t\r]/', $text) ? "'".$text : $text;
     }
 
     public function join(string $slug, array $data): array
@@ -1054,6 +1232,7 @@ class EventService
             ];
 
             if ($attendee->event?->auto_assign_race_bib && empty($attendee->bib_number)) {
+                Event::query()->whereKey($attendee->event_id)->lockForUpdate()->first();
                 $updatePayload['bib_number'] = $this->getNextBibNumber($attendee->event);
             }
 
@@ -1143,12 +1322,27 @@ class EventService
                 throw new ApiException('Not joined this event', 400);
             }
 
+            // A paid registration holds the payment record, so the runner
+            // cannot drop it themselves; the organizer decides on refunds.
+            $payment = $attendee->attendee_data ?? [];
+            $paid = $attendee->race_status !== 'pending_payment'
+                && ($payment['payment_method'] ?? null) === 'stripe'
+                && ($payment['payment_status'] ?? null) === 'paid'
+                && (float) ($payment['total'] ?? 0) > 0;
+            if ($paid) {
+                throw new ApiException("Paid registrations can't be cancelled in the app. Contact the organizer about a refund.", 422);
+            }
+
             $this->ensureTimedRunnerCanBeRemoved($event, $attendee);
             $ticketId = $attendee->event_ticket_id;
+            $wasRegistered = $attendee->race_status !== 'pending_payment';
             $attendee->delete();
 
-            if ($ticketId) {
-                $event->tickets()->where('id', $ticketId)->decrement('sold_count');
+            if ($ticketId && $wasRegistered) {
+                $event->tickets()
+                    ->where('id', $ticketId)
+                    ->where('sold_count', '>', 0)
+                    ->decrement('sold_count');
             }
 
             return ['slug' => $event->slug, 'is_joined' => false];
@@ -1369,7 +1563,9 @@ class EventService
 
                 $event->update($updateData);
 
-                if (! empty($data['ticket_name']) || isset($data['ticket_price']) || isset($data['is_free']) || isset($data['ticket_total_quantity'])) {
+                if (! empty($data['tickets'])) {
+                    $this->syncTickets($event, $data['tickets']);
+                } elseif (! empty($data['ticket_name']) || isset($data['ticket_price']) || isset($data['is_free']) || isset($data['ticket_total_quantity'])) {
                     $existingTicket = $event->tickets()->first();
                     $event->tickets()->updateOrCreate(
                         ['id' => $existingTicket?->id],
@@ -1392,6 +1588,55 @@ class EventService
         } catch (\Exception $e) {
             Log::error('EventService::update error', ['error' => $e->getMessage()]);
             throw $e;
+        }
+    }
+
+    /**
+     * Makes the event's tickets match the organizer's list: listed ids are
+     * updated, rows without an id are added, and tickets left out are
+     * removed unless runners already hold them.
+     *
+     * @param  array<int, array<string, mixed>>  $rows
+     */
+    private function syncTickets(Event $event, array $rows): void
+    {
+        $flag = fn (mixed $value, bool $default): bool => $value === null || $value === ''
+            ? $default
+            : filter_var($value, FILTER_VALIDATE_BOOLEAN);
+        $existing = $event->tickets()->get()->keyBy('id');
+        $kept = [];
+
+        foreach (array_values($rows) as $row) {
+            $isFree = $flag($row['is_free'] ?? null, false);
+            $codeOn = $flag($row['access_code_enabled'] ?? null, false);
+            $values = [
+                'name' => trim((string) $row['name']),
+                'is_free' => $isFree,
+                'price' => $isFree ? 0 : (float) ($row['price'] ?? 0),
+                'quantity' => (int) $row['quantity'],
+                'is_access_open' => $flag($row['is_access_open'] ?? null, true),
+                'access_code_enabled' => $codeOn,
+                'access_code' => $codeOn ? trim((string) ($row['access_code'] ?? '')) : null,
+                'min_per_user' => (int) ($row['min_per_user'] ?? 1),
+                'max_per_user' => (int) ($row['max_per_user'] ?? 10),
+            ];
+
+            $ticket = isset($row['id']) ? $existing->get((int) $row['id']) : null;
+            if ($ticket) {
+                $ticket->update($values);
+            } else {
+                $ticket = $event->tickets()->create($values);
+            }
+            $kept[] = $ticket->id;
+        }
+
+        foreach ($existing->except($kept) as $ticket) {
+            $held = $ticket->sold_count > 0
+                || EventAttendee::query()->where('event_ticket_id', $ticket->id)->exists();
+            if ($held) {
+                throw new ApiException("\"{$ticket->name}\" already has runners, so it can't be removed. Close it instead.", 422);
+            }
+            $ticket->delete();
         }
     }
 

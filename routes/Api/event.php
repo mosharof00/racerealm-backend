@@ -10,6 +10,8 @@ Route::prefix('v1/events')->controller(EventController::class)->group(function (
     Route::get('/', 'list')->middleware('auth:api');
     Route::get('/leaderboard', 'leaderboardEvents')->middleware('auth:api');
     Route::get('/organizer/participants', 'organizerParticipants')->middleware('auth:api');
+    Route::post('/{slug}/duplicate', 'duplicate')->middleware(['auth:api', 'throttle:20,1']);
+    Route::get('/{slug}/participants/export', 'exportParticipants')->middleware(['auth:api', 'throttle:20,1']);
     Route::get('/{slug}', 'show')->middleware('auth:api');
     Route::get('/{slug}/leaderboard', 'leaderboard')->middleware('auth:api');
     Route::get('/{slug}/participant', 'participantShow')->middleware('auth:api');

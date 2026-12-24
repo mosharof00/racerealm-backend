@@ -5,13 +5,14 @@ namespace App\Http\Controllers\Web;
 use App\Http\Controllers\Controller;
 use App\Models\Challenge;
 use App\Models\Club;
+use App\Models\Event;
 use App\Models\Post;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 
 /**
- * The page a shared link opens: a short preview of the post, club or
- * challenge with a pointer to the app. Link previews in chat apps read its
+ * The page a shared link opens: a short preview of the post, club,
+ * challenge or event with a pointer to the app. Link previews in chat apps read its
  * Open Graph tags.
  */
 class SharePageController extends Controller
@@ -22,6 +23,7 @@ class SharePageController extends Controller
             'post' => $this->post($identifier),
             'club' => $this->club($identifier),
             'challenge' => $this->challenge($identifier),
+            'event' => $this->event($identifier),
             default => null,
         };
 
@@ -74,5 +76,25 @@ class SharePageController extends Controller
             'text' => Str::limit((string) $challenge->description, 280),
             'image' => $challenge->thumbnail_url,
         ] : null;
+    }
+
+    /**
+     * @return array{title: string, text: string, image: string|null}|null
+     */
+    private function event(string $slug): ?array
+    {
+        $event = Event::query()->where('slug', $slug)->where('status', '!=', 'draft')->first();
+        if (! $event) {
+            return null;
+        }
+
+        $when = $event->start_date?->format('j M Y');
+        $where = $event->location_name;
+
+        return [
+            'title' => $event->title,
+            'text' => Str::limit(implode(' · ', array_filter([$when, $where, strip_tags((string) $event->description)])), 280),
+            'image' => $event->cover_url,
+        ];
     }
 }

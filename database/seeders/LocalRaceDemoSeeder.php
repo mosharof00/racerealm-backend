@@ -61,6 +61,11 @@ class LocalRaceDemoSeeder extends Seeder
                     'visibility' => 'public',
                 ]);
 
+                // Keep the demo races upcoming when the seeder is re-run.
+                if ($event->end_date?->isPast()) {
+                    $event->update(['start_date' => now()->addDay(), 'end_date' => now()->addDays(2)]);
+                }
+
                 $ticket = EventTicket::query()->firstOrCreate([
                     'event_id' => $event->id,
                     'name' => 'Local entry',
