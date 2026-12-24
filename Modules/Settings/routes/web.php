@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\ReadOnlyInDemo;
 use Illuminate\Support\Facades\Route;
 use Modules\Settings\Http\Controllers\DeepLinkController;
 use Modules\Settings\Http\Controllers\IntegrationSettingController;
@@ -13,7 +14,7 @@ Route::middleware(['auth', 'verified'])->group(function () {
         Route::post('settings/system', [SystemSettingController::class, 'update'])
             ->name('system-settings.update');
 
-        Route::prefix('settings/integration')->group(function () {
+        Route::prefix('settings/integration')->middleware(ReadOnlyInDemo::class)->group(function () {
             Route::get('smtp', [IntegrationSettingController::class, 'smtp'])
                 ->name('integration-settings.smtp.edit');
 
