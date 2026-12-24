@@ -903,7 +903,7 @@ class EventService
 
         $finalPrice = max(0.0, $ticketPrice - $discountAmount);
         $isFree = $ticket ? ((bool) $ticket->is_free || $finalPrice <= 0) : true;
-        $checkoutToken = 'EVT-'.now()->format('Ymd').'-'.strtoupper(Helper::generateUniqueId('event_attendees', 'id', 8));
+        $checkoutToken = 'EVT-'.now()->format('Ymd').'-'.Str::upper(Str::random(8));
 
         $bibNumber = $existing?->bib_number;
 

@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\Storage;
 class CertificateService
 {
     /**
-     * Generate certificates for an event, using the published ranks when present.
+     * Generate certificates for an event's finishers, using the published ranks when present.
      *
      * @param  list<array<string, mixed>>|null  $publishedResults
      */
@@ -26,7 +26,7 @@ class CertificateService
 
         $attendees = EventAttendee::query()
             ->where('event_id', $event->id)
-            ->where('race_status', '!=', 'pending_payment')
+            ->where('race_status', 'finished')
             ->with(['user'])
             ->when($publishedResults !== null, fn ($query) => $query->whereIn('id', array_column($publishedResults, 'id')))
             ->get();

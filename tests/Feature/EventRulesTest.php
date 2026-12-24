@@ -116,8 +116,8 @@ test('a new event keeps its real location, distance and access code', function (
         ->assertSuccessful();
 
     $event = Event::query()->where('title', 'Harbor 10K')->firstOrFail();
-    expect($event->latitude)->toBe('36.3302')
-        ->and($event->longitude)->toBe('-119.2921')
+    expect((float) $event->latitude)->toBe(36.3302)
+        ->and((float) $event->longitude)->toBe(-119.2921)
         ->and((int) $event->distance_meters)->toBe(10000)
         ->and($event->tickets()->first()->access_code)->toBe('HARBOR10');
 });

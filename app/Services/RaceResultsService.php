@@ -11,6 +11,7 @@ use App\Models\RaceFinishCapture;
 use App\Models\RaceResultEdit;
 use App\Models\RaceSession;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 
 class RaceResultsService
@@ -274,7 +275,7 @@ class RaceResultsService
             return null;
         }
         try {
-            $age = now()->diffInYears($dateOfBirth);
+            $age = (int) Date::parse($dateOfBirth)->diffInYears(now());
         } catch (\InvalidArgumentException) {
             return null;
         }

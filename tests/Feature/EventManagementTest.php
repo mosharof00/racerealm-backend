@@ -150,7 +150,7 @@ test('duplicating makes a draft copy with fresh tickets', function (): void {
     $copy = Event::query()->where('slug', $slug)->firstOrFail();
     $ticket = $copy->tickets()->firstOrFail();
     expect($copy->distance_meters)->toBe('10000')
-        ->and($copy->latitude)->toBe('36.33')
+        ->and((float) $copy->latitude)->toBe(36.33)
         ->and($copy->attendees()->count())->toBe(0)
         ->and($ticket->name)->toBe('Early bird')
         ->and($ticket->sold_count)->toBe(0)

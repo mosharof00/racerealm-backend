@@ -4,11 +4,17 @@ namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
 use App\Models\Event;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Modules\Ecommerce\Models\ShopItem;
+use Modules\Ecommerce\Support\PricingCalculator;
 
 class HomeController extends Controller
 {
+    /** Registered runners needed before an event is called popular. */
+    private const POPULAR_FROM = 10;
+
     public function home(Request $request): JsonResponse
     {
         $filters = $request->all();
@@ -19,155 +25,110 @@ class HomeController extends Controller
             'upcoming_events' => $this->getUpcomingEvents($limit),
             'shops' => $this->getFeaturedShops($limit),
             'next_adventures' => $this->getNextAdventures($limit),
-            'suggested_for_you' => $this->getSuggestedEvents($limit),
+            'suggested_for_you' => $this->getSuggestedEvents($limit, $request->user()?->id),
         ];
 
         return $this->success($data, 'Home data retrieved successfully');
     }
 
+    /**
+     * What any participant may see: published, public and not over yet.
+     *
+     * @return Builder<Event>
+     */
+    private function openEvents(): Builder
+    {
+        return Event::query()
+            ->with('tickets')
+            ->withCount(['attendees' => fn ($query) => $query->where('race_status', '!=', 'pending_payment')])
+            ->where('status', 'publish')
+            ->where('visibility', 'public')
+            ->where('start_date', '>=', now());
+    }
+
     private function getFeaturedEvents(int $limit): array
     {
-        $events = Event::query()
-            ->with('tickets')
+        return $this->openEvents()
             ->where('is_featured', true)
-            ->where('start_date', '>=', now())
-            ->orderBy('start_date', 'asc')
+            ->orderBy('start_date')
             ->limit($limit)
-            ->get();
-
-        if ($events->isEmpty()) {
-            $events = Event::query()
-                ->with('tickets')
-                ->where('is_featured', true)
-                ->orderBy('created_at', 'desc')
-                ->limit($limit)
-                ->get();
-        }
-
-        return $events->map(function (Event $event) {
-            $price = '0.00';
-            if ($event->tickets->isNotEmpty()) {
-                $nonFree = $event->tickets->where('is_free', false);
-                if ($nonFree->isNotEmpty()) {
-                    $price = number_format((float) $nonFree->min('price'), 2, '.', '');
-                }
-            }
-
-            return [
+            ->get()
+            ->map(fn (Event $event): array => [
                 'slug' => $event->slug,
                 'title' => $event->title,
                 'cover_url' => $event->cover_url,
                 'location_name' => $event->location_name,
-                'price' => $price,
-            ];
-        })->toArray();
+                'price' => number_format((float) $event->tickets->where('is_free', false)->min('price'), 2, '.', ''),
+            ])->all();
     }
 
     private function getUpcomingEvents(int $limit): array
     {
-        $events = Event::query()
-            ->with('tickets')
-            ->where('start_date', '>=', now())
-            ->orderBy('start_date', 'asc')
+        return $this->openEvents()
+            ->orderBy('start_date')
             ->limit($limit)
-            ->get();
-
-        if ($events->isEmpty()) {
-            $events = Event::query()
-                ->with('tickets')
-                ->orderBy('created_at', 'desc')
-                ->limit($limit)
-                ->get();
-        }
-
-        return $events->map(function (Event $event) {
-            $price = '0.00';
-            if ($event->tickets->isNotEmpty()) {
-                $nonFree = $event->tickets->where('is_free', false);
-                if ($nonFree->isNotEmpty()) {
-                    $price = number_format((float) $nonFree->min('price'), 2, '.', '');
-                }
-            }
-
-            return [
+            ->get()
+            ->map(fn (Event $event): array => [
                 'slug' => $event->slug,
                 'title' => $event->title,
                 'cover_url' => $event->cover_url,
                 'start_date' => $event->start_date?->toIso8601String(),
-                'points' => 50,
+                'points' => (int) $event->tickets->max('points_awarded'),
                 'location_name' => $event->location_name,
-                // 'price' => $price,
-            ];
-        })->toArray();
+            ])->all();
     }
 
     private function getNextAdventures(int $limit): array
     {
-        $events = Event::query()
-            ->with('tickets')
-            ->withCount('attendees')
-            ->orderBy('created_at', 'desc')
+        return $this->openEvents()
+            ->orderByDesc('attendees_count')
+            ->orderBy('start_date')
             ->limit($limit)
-            ->get();
-
-        return $events->map(function (Event $event, int $index) {
-            $is_popular = $index % 2 === 0;
-            $is_new = $event->created_at?->gt(now()->subDays(14));
-            $tag = $is_popular ? 'Popular' : ($is_new ? 'New' : null);
-
-            $price = '0.00';
-            if ($event->tickets->isNotEmpty()) {
-                $nonFree = $event->tickets->where('is_free', false);
-                if ($nonFree->isNotEmpty()) {
-                    $price = number_format((float) $nonFree->min('price'), 2, '.', '');
-                }
-            }
-
-            return [
+            ->get()
+            ->map(fn (Event $event): array => [
                 'slug' => $event->slug,
                 'title' => $event->title,
                 'cover_url' => $event->cover_url,
                 'location_name' => $event->location_name,
-                'tag' => $tag,
-                // 'price' => $price,
-            ];
-        })->toArray();
+                'tag' => match (true) {
+                    $event->attendees_count >= self::POPULAR_FROM => 'Popular',
+                    (bool) $event->created_at?->gt(now()->subDays(14)) => 'New',
+                    default => null,
+                },
+            ])->all();
     }
 
-    private function getSuggestedEvents(int $limit): array
+    /** Open events the participant has not joined, with how full each one is. */
+    private function getSuggestedEvents(int $limit, ?int $userId): array
     {
-        $events = Event::query()
-            ->with('tickets')
-            ->orderBy('id', 'desc')
+        return $this->openEvents()
+            ->whereDoesntHave('attendees', fn ($query) => $query
+                ->where('user_id', $userId)
+                ->where('race_status', '!=', 'pending_payment'))
+            ->orderByDesc('id')
             ->limit($limit)
-            ->get();
+            ->get()
+            ->map(function (Event $event): array {
+                $capacity = (int) $event->tickets->sum('quantity');
 
-        return $events->map(function (Event $event) {
-            $price = '0.00';
-            if ($event->tickets->isNotEmpty()) {
-                $nonFree = $event->tickets->where('is_free', false);
-                if ($nonFree->isNotEmpty()) {
-                    $price = number_format((float) $nonFree->min('price'), 2, '.', '');
-                }
-            }
-
-            return [
-                'slug' => $event->slug,
-                'title' => $event->title,
-                'cover_url' => $event->cover_url,
-                'progress_percentage' => 45,
-                // 'price' => $price,
-            ];
-        })->toArray();
+                return [
+                    'slug' => $event->slug,
+                    'title' => $event->title,
+                    'cover_url' => $event->cover_url,
+                    'progress_percentage' => $capacity > 0
+                        ? min(100, (int) round($event->attendees_count / $capacity * 100))
+                        : 0,
+                ];
+            })->all();
     }
 
     private function getFeaturedShops(int $limit): array
     {
-        if (!class_exists(\Modules\Ecommerce\Models\ShopItem::class)) {
+        if (! class_exists(ShopItem::class)) {
             return [];
         }
 
-        $shops = \Modules\Ecommerce\Models\ShopItem::query()
+        $shops = ShopItem::query()
             ->with('variations')
             ->where('is_featured', true)
             ->where('status', 'published')
@@ -182,7 +143,7 @@ class HomeController extends Controller
                 'first_variant_sku' => $item->variations->first()?->sku ?? $item->sku,
                 'regular_price' => $item->regular_price,
                 'sale_price' => $item->sale_price,
-                'final_price' => \Modules\Ecommerce\Support\PricingCalculator::calculateFinalPrice($item->regular_price, $item->sale_price, $item->sale_end_date),
+                'final_price' => PricingCalculator::calculateFinalPrice($item->regular_price, $item->sale_price, $item->sale_end_date),
                 'points_price' => $item->points_price,
                 'featured_image_full_url' => $item->featured_image_full_url,
             ];
