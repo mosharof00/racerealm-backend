@@ -87,6 +87,50 @@ class LocalRaceDemoSeeder extends Seeder
                 }
             }
 
+            // A finished paid race, so the organizer wallet has money to withdraw.
+            $paidEvent = Event::query()->firstOrCreate(['slug' => 'local-fall-10k'], [
+                'organization_id' => $organization->id,
+                'title' => 'Local Fall 10K',
+                'type' => 'physical',
+                'distance_meters' => 10000,
+                'start_date' => now()->subMonth(),
+                'end_date' => now()->subMonth(),
+                'location_name' => 'Visalia, CA',
+                'status' => 'publish',
+                'visibility' => 'public',
+            ]);
+
+            $paidTicket = EventTicket::query()->firstOrCreate([
+                'event_id' => $paidEvent->id,
+                'name' => 'Standard entry',
+            ], [
+                'price' => '40.00',
+                'quantity' => 100,
+                'sold_count' => 3,
+                'is_free' => false,
+                'is_access_open' => false,
+            ]);
+
+            foreach (array_slice($runners, 0, 3) as $index => $runner) {
+                EventAttendee::query()->firstOrCreate([
+                    'event_id' => $paidEvent->id,
+                    'user_id' => $runner->id,
+                ], [
+                    'event_ticket_id' => $paidTicket->id,
+                    'bib_number' => (string) (201 + $index),
+                    'race_status' => 'registered',
+                    'registered_at' => now()->subMonths(2),
+                    'attendee_data' => [
+                        'payment_method' => 'stripe',
+                        'payment_status' => 'paid',
+                        'subtotal' => '40.00',
+                        'discount_amount' => '0.00',
+                        'total' => '40.00',
+                        'paid_at' => now()->subMonths(2)->toIso8601String(),
+                    ],
+                ]);
+            }
+
             $club = Club::query()->firstOrCreate(['slug' => 'local-run-club'], [
                 'organization_id' => $organization->id,
                 'name' => 'Local Run Club',

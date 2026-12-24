@@ -24,7 +24,7 @@ type WithdrawalModel = {
   amount: string;
   currency: string;
   payout_method: string;
-  status: 'pending' | 'completed' | 'rejected';
+  status: 'pending' | 'completed' | 'rejected' | 'cancelled';
   payout_details: PayoutDetails | null;
   admin_notes: string | null;
   processed_at: string | null;
@@ -146,6 +146,11 @@ export default function WithdrawalShow() {
                     Rejected
                   </Badge>
                 )}
+                {withdrawal.status === 'cancelled' && (
+                  <Badge variant="outline" className="px-3 py-1 text-xs text-muted-foreground">
+                    Cancelled by organizer
+                  </Badge>
+                )}
               </div>
               <p className="text-sm text-muted-foreground mt-1">
                 Requested on {formatDate(withdrawal.created_at)}
@@ -156,6 +161,13 @@ export default function WithdrawalShow() {
         </div>
 
         {/* Flash Notification */}
+        {flash?.error && (
+          <div className="flex items-center gap-3 rounded-xl bg-red-500/10 border border-red-500/20 p-4 text-red-400">
+            <XCircle className="h-5 w-5 shrink-0" />
+            <div className="text-sm font-medium">{flash.error}</div>
+          </div>
+        )}
+
         {flash?.success && (
           <div className="flex items-center gap-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20 p-4 text-emerald-400">
             <CheckCircle2 className="h-5 w-5 shrink-0" />
@@ -282,46 +294,54 @@ export default function WithdrawalShow() {
                     className="w-full rounded-xl border border-border bg-background p-3 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary"
                   />
                   <p className="text-xs text-muted-foreground">
-                    These remarks is for admin only purpose. 
+                    The organizer sees this note in the app and in their notification.
                   </p>
                 </div>
 
-                {/* Status Action Buttons */}
-                <div className="pt-2 flex flex-wrap gap-3">
-                  <Button
-                    type="button"
-                    disabled={isSubmitting}
-                    onClick={() => handleActionClick('completed')}
-                    className="gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-medium"
-                  >
-                    <CheckCircle2 className="h-4 w-4" />
-                    Approve &amp; Complete Payout
-                  </Button>
-
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    disabled={isSubmitting}
-                    onClick={() => handleActionClick('rejected')}
-                    className="gap-2 font-medium"
-                  >
-                    <XCircle className="h-4 w-4" />
-                    Reject Request
-                  </Button>
-
-                  {withdrawal.status !== 'pending' && (
+                {/* Status Action Buttons: a completed payout is final */}
+                {withdrawal.status === 'completed' || withdrawal.status === 'cancelled' ? (
+                  <p className="pt-2 text-sm text-muted-foreground">
+                    {withdrawal.status === 'completed'
+                      ? 'This withdrawal has been paid out, so its status can no longer change.'
+                      : 'The organizer cancelled this request, so there is nothing to do.'}
+                  </p>
+                ) : (
+                  <div className="pt-2 flex flex-wrap gap-3">
                     <Button
                       type="button"
-                      variant="outline"
                       disabled={isSubmitting}
-                      onClick={() => handleActionClick('pending')}
-                      className="gap-2 text-amber-500 hover:text-amber-600 hover:bg-amber-500/10 border-amber-500/30"
+                      onClick={() => handleActionClick('completed')}
+                      className="gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-medium"
                     >
-                      <RefreshCw className="h-4 w-4" />
-                      Revert to Pending
+                      <CheckCircle2 className="h-4 w-4" />
+                      Approve &amp; Complete Payout
                     </Button>
-                  )}
-                </div>
+
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      disabled={isSubmitting}
+                      onClick={() => handleActionClick('rejected')}
+                      className="gap-2 font-medium"
+                    >
+                      <XCircle className="h-4 w-4" />
+                      Reject Request
+                    </Button>
+
+                    {withdrawal.status !== 'pending' && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={isSubmitting}
+                        onClick={() => handleActionClick('pending')}
+                        className="gap-2 text-amber-500 hover:text-amber-600 hover:bg-amber-500/10 border-amber-500/30"
+                      >
+                        <RefreshCw className="h-4 w-4" />
+                        Revert to Pending
+                      </Button>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </div>

@@ -29,7 +29,7 @@ type WithdrawalModel = {
   amount: string;
   currency: string;
   payout_method: string;
-  status: 'pending' | 'completed' | 'rejected';
+  status: 'pending' | 'completed' | 'rejected' | 'cancelled';
   payout_details: PayoutDetails | null;
   admin_notes: string | null;
   processed_at: string | null;
@@ -271,6 +271,11 @@ export default function WithdrawalsIndex() {
                         {item.status === 'rejected' && (
                           <Badge variant="destructive">
                             Rejected
+                          </Badge>
+                        )}
+                        {item.status === 'cancelled' && (
+                          <Badge variant="outline" className="text-muted-foreground">
+                            Cancelled
                           </Badge>
                         )}
                       </td>

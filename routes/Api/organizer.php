@@ -14,6 +14,9 @@ Route::middleware(['auth:api', 'role:organizer'])->prefix('v1/organizer')->group
     Route::get('/wallet', [WalletController::class, 'overview'])->name('api.v1.organizer.wallet');
     Route::get('/wallet/transactions', [WalletController::class, 'transactions'])->name('api.v1.organizer.wallet.transactions');
     Route::post('/wallet/withdraw', [WalletController::class, 'withdraw'])->name('api.v1.organizer.wallet.withdraw');
+    Route::post('/wallet/withdrawals/{withdrawal}/cancel', [WalletController::class, 'cancel'])
+        ->whereNumber('withdrawal')
+        ->name('api.v1.organizer.wallet.cancel');
 
     // Emails / Broadcasts
     Route::prefix('emails')->group(function (): void {

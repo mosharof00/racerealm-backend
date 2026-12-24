@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Web;
 
 use App\Concerns\CalculatesOrganizerRevenue;
 use App\Enums\NotificationType;
+use App\Exceptions\ApiException;
 use App\Http\Controllers\Controller;
 use App\Models\Cms;
 use App\Models\Event;
@@ -117,11 +118,11 @@ class WithdrawalController extends Controller
         $newStatus = $validated['status'];
         $adminNotes = $validated['admin_notes'] ?? $withdrawal->admin_notes;
 
-        $withdrawal->update([
-            'status' => $newStatus,
-            'admin_notes' => $adminNotes,
-            'processed_at' => in_array($newStatus, ['completed', 'rejected'], true) ? now() : null,
-        ]);
+        try {
+            $withdrawal = $this->walletService->changeStatus($withdrawal, $newStatus, $adminNotes);
+        } catch (ApiException $e) {
+            return back()->with('error', $e->getMessage());
+        }
 
         // Send notification to the organizer
         if ($withdrawal->user) {

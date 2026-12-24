@@ -29,7 +29,7 @@ class WalletController extends Controller
     {
         $user = $request->user();
         $filters = $request->validate([
-            'status' => 'nullable|string|in:all,pending,completed,rejected',
+            'status' => 'nullable|string|in:all,pending,completed,rejected,cancelled',
             'per_page' => 'nullable|integer|min:1|max:100',
         ]);
 
@@ -62,5 +62,15 @@ class WalletController extends Controller
         $data = $this->walletService->requestWithdrawal($user, $validated);
 
         return $this->success($data, 'Withdrawal request submitted successfully.');
+    }
+
+    /**
+     * Cancel a pending withdrawal request.
+     */
+    public function cancel(Request $request, int $withdrawal): JsonResponse
+    {
+        $data = $this->walletService->cancelWithdrawal($request->user(), $withdrawal);
+
+        return $this->success($data, 'Withdrawal request cancelled.');
     }
 }
