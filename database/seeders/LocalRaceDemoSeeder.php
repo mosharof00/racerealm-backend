@@ -13,6 +13,8 @@ use App\Models\User;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
 use LogicException;
+use Modules\Ecommerce\Models\ShopCategory;
+use Modules\Ecommerce\Models\ShopItem;
 use Spatie\Permission\Models\Role;
 
 class LocalRaceDemoSeeder extends Seeder
@@ -131,6 +133,8 @@ class LocalRaceDemoSeeder extends Seeder
                 ]);
             }
 
+            $this->seedShop($runners[0]);
+
             $club = Club::query()->firstOrCreate(['slug' => 'local-run-club'], [
                 'organization_id' => $organization->id,
                 'name' => 'Local Run Club',
@@ -178,5 +182,76 @@ class LocalRaceDemoSeeder extends Seeder
         }
 
         return $user;
+    }
+
+    /**
+     * Two demo products (one simple, one with size and colour choices) and
+     * 1000 points for the demo participant, so the shop can be tried end to end.
+     */
+    private function seedShop(User $participant): void
+    {
+        $category = ShopCategory::query()->firstOrCreate(['slug' => 'local-gear'], [
+            'name' => 'Race Gear',
+            'status' => 'published',
+        ]);
+
+        ShopItem::query()->firstOrCreate(['slug' => 'local-race-cap'], [
+            'category_id' => $category->id,
+            'name' => 'Race Realm Cap',
+            'type' => 'simple',
+            'description' => 'Light running cap with a sweat band.',
+            'status' => 'published',
+            'regular_price' => '20.00',
+            'points_price' => 200,
+            'sku' => 'LOCAL-CAP',
+            'manage_stock' => true,
+            'stock_quantity' => 25,
+            'stock_status' => 'in_stock',
+            'published_at' => now(),
+        ]);
+
+        $tee = ShopItem::query()->firstOrCreate(['slug' => 'local-finisher-tee'], [
+            'category_id' => $category->id,
+            'name' => 'Finisher Tee',
+            'type' => 'variable',
+            'description' => 'Soft technical tee for race finishers.',
+            'status' => 'published',
+            'regular_price' => '30.00',
+            'points_price' => 300,
+            'sku' => 'LOCAL-TEE',
+            'published_at' => now(),
+        ]);
+
+        if (! $tee->attributes()->exists()) {
+            $tee->attributes()->createMany([
+                ['name' => 'Size', 'values' => ['S', 'M', 'L'], 'is_visible' => true, 'used_for_variations' => true, 'sort_order' => 1],
+                ['name' => 'Color', 'values' => ['Black', 'Blue'], 'is_visible' => true, 'used_for_variations' => true, 'sort_order' => 2],
+            ]);
+
+            foreach (['S', 'M', 'L'] as $size) {
+                foreach (['Black', 'Blue'] as $color) {
+                    // Large blue is sold out, to show how the app handles it.
+                    $stock = $size === 'L' && $color === 'Blue' ? 0 : 5;
+                    $tee->variations()->create([
+                        'sku' => 'LOCAL-TEE-'.$size.'-'.strtoupper($color),
+                        'regular_price' => $size === 'L' ? '32.00' : '30.00',
+                        'points_price' => 300,
+                        'manage_stock' => true,
+                        'stock_quantity' => $stock,
+                        'stock_status' => $stock > 0 ? 'in_stock' : 'out_of_stock',
+                        'attribute_values' => ['Size' => $size, 'Color' => $color],
+                    ]);
+                }
+            }
+        }
+
+        // Re-running the seeder restocks the demo shop and refills the demo
+        // participant's points, so shop tests can run again.
+        ShopItem::query()->where('slug', 'local-race-cap')->update(['stock_quantity' => 25, 'stock_status' => 'in_stock']);
+        foreach ($tee->variations()->get() as $variation) {
+            $soldOut = $variation->sku === 'LOCAL-TEE-L-BLUE';
+            $variation->update(['stock_quantity' => $soldOut ? 0 : 5, 'stock_status' => $soldOut ? 'out_of_stock' : 'in_stock']);
+        }
+        $participant->update(['points_balance' => 1000]);
     }
 }

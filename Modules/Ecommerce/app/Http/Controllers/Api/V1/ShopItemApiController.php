@@ -5,6 +5,9 @@ namespace Modules\Ecommerce\Http\Controllers\Api\V1;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Modules\Ecommerce\Models\Wishlist;
+use Modules\Ecommerce\Services\CartService;
+use Modules\Ecommerce\Services\CheckoutService;
 use Modules\Ecommerce\Services\ProductService;
 use Modules\Ecommerce\Support\PricingCalculator;
 
@@ -30,11 +33,11 @@ class ShopItemApiController extends Controller
         $wishlistItems = collect();
 
         if ($user) {
-            $cartService = app(\Modules\Ecommerce\Services\CartService::class);
+            $cartService = app(CartService::class);
             $cart = $cartService->getCart($user);
             $cartItems = $cart->items;
 
-            $wishlistItems = \Modules\Ecommerce\Models\Wishlist::where('user_id', $user->id)
+            $wishlistItems = Wishlist::where('user_id', $user->id)
                 ->pluck('shop_item_id');
         }
 
@@ -54,6 +57,7 @@ class ShopItemApiController extends Controller
             return [
                 'name' => $item->name,
                 'slug' => $item->slug,
+                'type' => $item->type,
                 'first_variant_sku' => $firstVariantSku,
                 'regular_price' => $item->regular_price,
                 'sale_price' => $item->sale_price,
@@ -94,7 +98,7 @@ class ShopItemApiController extends Controller
                 $item = [
                     'name' => $attr['name'],
                     'values' => $attr['values'],
-                    'metadata' => new \stdClass(), // Default empty object for JSON serialization
+                    'metadata' => new \stdClass, // Default empty object for JSON serialization
                 ];
 
                 if (strtolower(trim($attr['name'])) === 'color') {
@@ -133,9 +137,9 @@ class ShopItemApiController extends Controller
         $formattedVariations = [];
         if ($product->type === 'simple') {
             $simpleAttrValues = [];
-            if (!empty($productArray['attributes'])) {
+            if (! empty($productArray['attributes'])) {
                 foreach ($productArray['attributes'] as $attr) {
-                    if (!empty($attr['name']) && !empty($attr['values']) && is_array($attr['values'])) {
+                    if (! empty($attr['name']) && ! empty($attr['values']) && is_array($attr['values'])) {
                         $simpleAttrValues[$attr['name']] = $attr['values'][0];
                     }
                 }
@@ -149,8 +153,8 @@ class ShopItemApiController extends Controller
                 $productArray['shipping_fee'] ?? null
             );
             $shippingFee = $productArray['shipping_fee'] ?? '0.00';
-            $finalPayablePrice = number_format((float)$basePrice + (float)$taxAmount + (float)$shippingFee, 2, '.', '');
-            
+            $finalPayablePrice = number_format((float) $basePrice + (float) $taxAmount + (float) $shippingFee, 2, '.', '');
+
             $formattedVariations[] = [
                 'sku' => $productArray['sku'] ?? '',
                 'regular_price' => $productArray['regular_price'],
@@ -159,9 +163,9 @@ class ShopItemApiController extends Controller
                 'total_tax_amount' => $taxAmount,
                 'shipping_fee' => $shippingFee,
                 'points_price' => $productArray['points_price'],
-                'attribute_values' => empty($simpleAttrValues) ? new \stdClass() : $simpleAttrValues,
+                'attribute_values' => empty($simpleAttrValues) ? new \stdClass : $simpleAttrValues,
             ];
-        } else if (isset($productArray['variations'])) {
+        } elseif (isset($productArray['variations'])) {
             $formattedVariations = collect($productArray['variations'])->map(function ($var) use ($productArray) {
                 $basePrice = PricingCalculator::calculateFinalPrice($var['regular_price'], $var['sale_price'], $var['sale_end_date'] ?? null);
                 $taxAmount = PricingCalculator::calculateTaxAmount(
@@ -171,8 +175,8 @@ class ShopItemApiController extends Controller
                     $productArray['shipping_fee'] ?? null
                 );
                 $shippingFee = $productArray['shipping_fee'] ?? '0.00';
-                $finalPayablePrice = number_format((float)$basePrice + (float)$taxAmount + (float)$shippingFee, 2, '.', '');
-                
+                $finalPayablePrice = number_format((float) $basePrice + (float) $taxAmount + (float) $shippingFee, 2, '.', '');
+
                 return [
                     'sku' => $var['sku'],
                     'regular_price' => $var['regular_price'],
@@ -181,12 +185,30 @@ class ShopItemApiController extends Controller
                     'total_tax_amount' => $taxAmount,
                     'shipping_fee' => $shippingFee,
                     'points_price' => $var['points_price'],
-                    'attribute_values' => empty($var['attribute_values']) ? new \stdClass() : $var['attribute_values'],
+                    'attribute_values' => empty($var['attribute_values']) ? new \stdClass : $var['attribute_values'],
                 ];
             })->toArray();
         }
 
         $rootFinalPrice = PricingCalculator::calculateFinalPrice($productArray['regular_price'], $productArray['sale_price'], $productArray['sale_end_date'] ?? null);
+
+        // Stock per choice, so the app can grey out what is sold out.
+        $checkout = app(CheckoutService::class);
+        $formattedVariations = array_map(function (array $row) use ($product, $checkout): array {
+            $variation = $product->type === 'simple' ? null : $product->variations->firstWhere('sku', $row['sku']);
+            $available = $checkout->availableQuantity($product, $variation);
+
+            return $row + [
+                'available_quantity' => $available,
+                'in_stock' => $available !== 0,
+                'image_url' => $variation?->image_full_url,
+            ];
+        }, $formattedVariations);
+
+        $user = auth('api')->user();
+        $isWishlisted = $user
+            ? Wishlist::query()->where('user_id', $user->id)->where('shop_item_id', $product->id)->exists()
+            : false;
 
         $returnData = [
             'item' => [
@@ -194,6 +216,12 @@ class ShopItemApiController extends Controller
                 'slug' => $productArray['slug'],
                 'description' => $productArray['description'],
                 'featured_image_full_url' => $productArray['featured_image_full_url'] ?? null,
+                'regular_price' => $productArray['regular_price'],
+                'sale_price' => $productArray['sale_price'],
+                'final_price' => $rootFinalPrice,
+                'points_price' => $productArray['points_price'],
+                'is_wishlisted' => $isWishlisted,
+                'in_stock' => collect($formattedVariations)->contains('in_stock', true),
                 // 'weight' => $productArray['weight'] ?? null,
                 // 'length' => $productArray['length'] ?? null,
                 // 'width' => $productArray['width'] ?? null,
@@ -209,7 +237,7 @@ class ShopItemApiController extends Controller
                 })->toArray() : [],
                 'attributes' => $productArray['attributes'] ?? [],
                 'variations' => $formattedVariations,
-            ]
+            ],
         ];
 
         return $this->success($returnData, 'Product details retrieved successfully.');

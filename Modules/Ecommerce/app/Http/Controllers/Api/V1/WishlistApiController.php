@@ -6,6 +6,9 @@ use App\Http\Controllers\Controller;
 use Exception;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Modules\Ecommerce\Models\ShopItem;
+use Modules\Ecommerce\Models\ShopItemVariation;
+use Modules\Ecommerce\Services\CartService;
 use Modules\Ecommerce\Services\ProductService;
 use Modules\Ecommerce\Services\WishlistService;
 use Modules\Ecommerce\Support\PricingCalculator;
@@ -27,13 +30,15 @@ class WishlistApiController extends Controller
         $user = $request->user();
         $wishlist = $this->wishlistService->getUserWishlist($user, $perPage, $search);
 
-        $cartService = app(\Modules\Ecommerce\Services\CartService::class);
+        $cartService = app(CartService::class);
         $cart = $cartService->getCart($user);
         $cartItems = $cart->items;
 
         $mappedItems = collect($wishlist->items())->map(function ($wishlistItem) use ($cartItems) {
             $item = $wishlistItem->product;
-            if (! $item) return null;
+            if (! $item) {
+                return null;
+            }
 
             $productCartItems = $cartItems->where('shop_item_id', $item->id);
             $isInCart = $productCartItems->isNotEmpty();
@@ -75,13 +80,15 @@ class WishlistApiController extends Controller
      */
     public function toggle(Request $request, string $sku): JsonResponse
     {
-        $variation = \Modules\Ecommerce\Models\ShopItemVariation::where('sku', $sku)->first();
+        $variation = ShopItemVariation::where('sku', $sku)->first();
         $product = null;
 
         if ($variation) {
-            $product = \Modules\Ecommerce\Models\ShopItem::find($variation->shop_item_id);
+            $product = ShopItem::find($variation->shop_item_id);
         } else {
-            $product = \Modules\Ecommerce\Models\ShopItem::where('sku', $sku)->first();
+            // The app may send the product slug instead of an SKU.
+            $product = ShopItem::where('sku', $sku)->first()
+                ?? ShopItem::where('slug', $sku)->first();
         }
 
         if (! $product) {

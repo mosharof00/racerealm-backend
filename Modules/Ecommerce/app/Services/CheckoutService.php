@@ -2,685 +2,493 @@
 
 namespace Modules\Ecommerce\Services;
 
+use App\Exceptions\ApiException;
 use App\Helpers\Helper;
 use App\Models\User;
-use Exception;
+use App\Services\Payments\StripeGateway;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Modules\Ecommerce\Events\OrderPaymentStatusUpdated;
 use Modules\Ecommerce\Models\CartItem;
 use Modules\Ecommerce\Models\Order;
 use Modules\Ecommerce\Models\OrderItem;
 use Modules\Ecommerce\Models\ShopItem;
 use Modules\Ecommerce\Models\ShopItemVariation;
 use Modules\Ecommerce\Support\PricingCalculator;
-use Stripe\StripeClient;
 
+/**
+ * Shop checkout.
+ *
+ * - points: paid in full with points, completed at once.
+ * - cash: an unpaid order the shop collects for later.
+ * - stripe: the order is saved unpaid first, with one PaymentIntent. It
+ *   becomes paid only when Stripe says so, via the app's confirm call or the
+ *   webhook, whichever comes first. Stock and points are taken at that moment.
+ */
 class CheckoutService
 {
     public function __construct(
-        private readonly CartService $cartService
+        private readonly CartService $cartService,
+        private readonly StripeGateway $stripe,
     ) {}
 
     /**
-     * Resolve items for checkout from sku list or active user cart.
-     *
-     * @param  array<string, mixed>  $data
-     * @return array{0: Collection<int, CartItem>, 1: array<int>}
-     */
-    private function resolveCheckoutItems(User $user, array $data): array
-    {
-        $cart = $this->cartService->getCart($user);
-        $checkoutItems = collect();
-        $cartItemIdsToRemove = [];
-
-        // 1. Resolve items to checkout (from sku payload or from cart)
-        if (! empty($data['sku']) && is_array($data['sku'])) {
-            foreach ($data['sku'] as $skuEntry) {
-                $skuCode = trim((string) ($skuEntry['code'] ?? $skuEntry['sku'] ?? ''));
-                $qty = max(1, (int) ($skuEntry['quantity'] ?? 1));
-
-                if ($skuCode === '') {
-                    continue;
-                }
-
-                // Check if in user's cart
-                $matchedCartItem = $cart->items->first(function ($cItem) use ($skuCode) {
-                    $code = $cItem->variation ? $cItem->variation->sku : $cItem->product?->sku;
-
-                    return strcasecmp((string) $code, $skuCode) === 0;
-                });
-
-                if ($matchedCartItem) {
-                    $matchedCartItem->quantity = $qty;
-                    $checkoutItems->push($matchedCartItem);
-                    $cartItemIdsToRemove[] = $matchedCartItem->id;
-                } else {
-                    // Resolve from database
-                    $variation = ShopItemVariation::with('product.attributes')->where('sku', $skuCode)->first();
-                    $product = $variation ? $variation->product : ShopItem::with('attributes')->where('sku', $skuCode)->first();
-
-                    if (! $product) {
-                        throw new Exception("Product or variation with SKU '{$skuCode}' not found.");
-                    }
-
-                    $tempItem = new CartItem([
-                        'shop_item_id' => $product->id,
-                        'variation_id' => $variation?->id,
-                        'quantity' => $qty,
-                        'price_snapshot' => (string) ($variation ? $variation->final_price : $product->final_price),
-                        'points_snapshot' => (int) ($variation ? $variation->points_price : $product->points_price),
-                    ]);
-                    $tempItem->setRelation('product', $product);
-                    if ($variation) {
-                        $tempItem->setRelation('variation', $variation);
-                    }
-                    $checkoutItems->push($tempItem);
-                }
-            }
-        } else {
-            if ($cart->items->isEmpty()) {
-                throw new Exception('Your shopping cart is empty.');
-            }
-            $checkoutItems = $cart->items;
-            $cartItemIdsToRemove = $cart->items->pluck('id')->all();
-        }
-
-        if ($checkoutItems->isEmpty()) {
-            throw new Exception('No valid items selected for checkout.');
-        }
-
-        return [$checkoutItems, $cartItemIdsToRemove];
-    }
-
-    /**
-     * Initiate Stripe Checkout without creating an Order row in DB.
-     * All checkout details are passed inside Stripe metadata.
-     *
      * @param  array<string, mixed>  $data
      * @return array<string, mixed>
      */
-    public function initiateStripeCheckout(User $user, array $data): array
+    public function checkout(User $user, array $data): array
     {
-        [$checkoutItems, $cartItemIdsToRemove] = $this->resolveCheckoutItems($user, $data);
+        $method = (string) ($data['payment_method'] ?? '');
 
-        $totalPointsNeeded = 0;
-        $itemsPayload = [];
-
-        // Validate stock & prepare items payload
-        foreach ($checkoutItems as $item) {
-            $product = $item->product;
-            $variation = $item->variation;
-
-            if (! $product || $product->status !== 'published') {
-                throw new Exception("Product '{$product?->name}' is no longer available.");
-            }
-
-            $manageStock = $variation ? $variation->manage_stock : $product->manage_stock;
-            $stockQty = $variation ? $variation->stock_quantity : $product->stock_quantity;
-            $stockStatus = $variation ? $variation->stock_status : $product->stock_status;
-
-            if ($manageStock && $stockQty < $item->quantity) {
-                throw new Exception("Insufficient stock for '{$product->name}'. Available: {$stockQty}.");
-            }
-            if (! $manageStock && $stockStatus === 'out_of_stock') {
-                throw new Exception("Item '{$product->name}' is currently out of stock.");
-            }
-
-            $unitPrice = (float) ($variation ? $variation->final_price : $product->final_price);
-            $pointsPrice = (int) ($variation ? $variation->points_price : $product->points_price);
-            $totalPointsNeeded += ($pointsPrice * $item->quantity);
-
-            $itemsPayload[] = [
-                'shop_item_id' => $product->id,
-                'variation_id' => $variation?->id,
-                'name' => $product->name.($variation ? ' ('.implode(', ', $variation->attribute_values ?? []).')' : ''),
-                'sku' => $variation?->sku ?? $product->sku,
-                'unit_price' => (string) $unitPrice,
-                'points_price' => $pointsPrice,
-                'quantity' => $item->quantity,
-                'line_total' => number_format($unitPrice * $item->quantity, 2, '.', ''),
-            ];
-        }
-
-        // Compute totals
-        $subtotal = PricingCalculator::calculateSubtotal($checkoutItems);
-        $discount = PricingCalculator::calculateDiscount($checkoutItems);
-        $tax = PricingCalculator::calculateTax($checkoutItems);
-        $shipping = PricingCalculator::calculateShipping($checkoutItems);
-        $pointDiscount = PricingCalculator::calculatePointDiscount($checkoutItems, $user);
-        $grandTotal = PricingCalculator::calculateGrandTotal($subtotal, $discount, $tax, $shipping, $pointDiscount);
-
-        $userPoints = (int) ($user->points_balance ?? $user->points ?? 0);
-        $pointsUsed = 0;
-        if ((float) $pointDiscount > 0) {
-            $pointsPerDollar = (float) config('ecommerce.points_per_dollar', 10);
-            $pointsToDeduct = (int) ceil(((float) $pointDiscount) * $pointsPerDollar);
-            $pointsToDeduct = min($userPoints, $pointsToDeduct);
-            if ($pointsToDeduct > 0) {
-                $pointsUsed = $pointsToDeduct;
-            }
-        }
-
-        $stripeSecret = config('services.stripe.secret') ?? env('STRIPE_SECRET');
-        $publishableKey = config('services.stripe.key') ?? env('STRIPE_KEY');
-
-        if (! $stripeSecret) {
-            throw new Exception('Stripe is not configured on the server.');
-        }
-
-        $checkoutToken = 'CHK-'.now()->format('Ymd').'-'.strtoupper(Helper::generateUniqueId('orders', 'uid', 8));
-        $amountInCents = (int) round(((float) $grandTotal) * 100);
-
-        $compactSkus = array_map(function ($it) {
-            return [
-                'id' => $it['shop_item_id'],
-                'vid' => $it['variation_id'],
-                'q' => $it['quantity'],
-                'p' => $it['unit_price'],
-                'pts' => $it['points_price'],
-                'sku' => $it['sku'],
-                'name' => $it['name'],
-            ];
-        }, $itemsPayload);
-
-        $metadata = [
-            'type' => 'shop_order',
-            'checkout_token' => $checkoutToken,
-            'user_id' => (string) $user->id,
-            'subtotal' => (string) $subtotal,
-            'discount_amount' => (string) $discount,
-            'tax_amount' => (string) $tax,
-            'shipping_amount' => (string) $shipping,
-            'total' => (string) $grandTotal,
-            'points_used' => (string) $pointsUsed,
-            'shipping_address' => json_encode($data['shipping_address'] ?? []),
-            'billing_address' => json_encode($data['billing_address'] ?? []),
-            'note' => substr((string) ($data['notes'] ?? $data['note'] ?? ''), 0, 500),
-            'cart_item_ids' => implode(',', $cartItemIdsToRemove),
-            'skus_json' => json_encode($compactSkus),
-        ];
-
-        $stripe = new StripeClient($stripeSecret);
-
-        // 1. Create PaymentIntent for Mobile / SDKs
-        $paymentIntent = $stripe->paymentIntents->create([
-            'amount' => $amountInCents,
-            'currency' => 'usd',
-            'automatic_payment_methods' => ['enabled' => true],
-            'metadata' => $metadata,
-            'description' => "Checkout Token #{$checkoutToken}",
-        ]);
-
-        // 2. Create Hosted Checkout Session
-        $session = $stripe->checkout->sessions->create([
-            'line_items' => [[
-                'price_data' => [
-                    'currency' => 'usd',
-                    'product_data' => [
-                        'name' => 'Checkout #'.$checkoutToken,
-                        'description' => count($itemsPayload).' item(s)',
-                    ],
-                    'unit_amount' => $amountInCents,
-                ],
-                'quantity' => 1,
-            ]],
-            'mode' => 'payment',
-            'success_url' => url('/ecommerce/orders'),
-            'cancel_url' => url('/ecommerce/orders'),
-            'metadata' => $metadata,
-            'payment_intent_data' => [
-                'metadata' => $metadata,
-            ],
-        ]);
-
-        return [
-            'checkout_token' => $checkoutToken,
-            'payment_method' => 'stripe',
-            'subtotal' => (string) $subtotal,
-            'discount_amount' => (string) $discount,
-            'tax_amount' => (string) $tax,
-            'shipping_amount' => (string) $shipping,
-            'total' => (string) $grandTotal,
-            'points_used' => $pointsUsed,
-            'client_secret' => $paymentIntent->client_secret,
-            'payment_intent_id' => $paymentIntent->id,
-            'publishable_key' => $publishableKey,
-            'checkout_url' => $session->url,
-            'session_id' => $session->id,
-            'shipping_address' => $data['shipping_address'] ?? null,
-            'billing_address' => $data['billing_address'] ?? null,
-            'note' => $data['notes'] ?? $data['note'] ?? null,
-            'items' => $itemsPayload,
-        ];
+        return match ($method) {
+            'stripe' => $this->startStripeCheckout($user, $data),
+            'points', 'cash' => ['order' => $this->formatOrder($this->placeDirectOrder($user, $method, $data)), 'requires_payment' => false],
+            default => throw new ApiException('Choose a payment method.', 422),
+        };
     }
 
     /**
-     * Process checkout and create Order inside a DB transaction (for direct methods: cash, points).
-     *
      * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
      */
-    public function processCheckout(User $user, array $data): Order
+    private function startStripeCheckout(User $user, array $data): array
     {
-        return DB::transaction(function () use ($user, $data) {
-            [$checkoutItems, $cartItemIdsToRemove] = $this->resolveCheckoutItems($user, $data);
+        if (! $this->stripe->isConfigured()) {
+            throw new ApiException('Card payments are temporarily unavailable. Please try again later.', 503);
+        }
 
-            $paymentMethod = $data['payment_method'] ?? 'points';
-            if ($paymentMethod === 'points' && ! ecommerce_feature('points_redemption', true)) {
-                throw new Exception('Points redemption checkout is currently disabled.');
-            }
-            if ($paymentMethod === 'cash' && ! ecommerce_feature('cash_checkout', true)) {
-                throw new Exception('Cash checkout is currently disabled.');
-            }
+        return DB::transaction(function () use ($user, $data): array {
+            [$items] = $this->resolveCheckoutItems($user, $data);
+            $lines = $this->checkAvailability($items);
+            $totals = $this->totals($items, $user, (bool) ($data['use_points'] ?? false));
 
-            $totalPointsNeeded = 0;
-            $orderItemsData = [];
+            $order = $this->createOrder($user, 'stripe', $totals, $lines, $data, paid: false);
 
-            // 2. Validate stock & prepare order items
-            foreach ($checkoutItems as $item) {
-                $product = $item->product;
-                $variation = $item->variation;
+            if ((float) $totals['total'] <= 0) {
+                // Points covered everything, so there is nothing to charge.
+                $this->markPaid($order);
 
-                if (! $product || $product->status !== 'published') {
-                    throw new Exception("Product '{$product?->name}' is no longer available.");
-                }
-
-                // Check Stock
-                $manageStock = $variation ? $variation->manage_stock : $product->manage_stock;
-                $stockQty = $variation ? $variation->stock_quantity : $product->stock_quantity;
-                $stockStatus = $variation ? $variation->stock_status : $product->stock_status;
-
-                if ($manageStock && $stockQty < $item->quantity) {
-                    throw new Exception("Insufficient stock for '{$product->name}'. Available: {$stockQty}.");
-                }
-                if (! $manageStock && $stockStatus === 'out_of_stock') {
-                    throw new Exception("Item '{$product->name}' is currently out of stock.");
-                }
-
-                $unitPrice = (float) ($variation ? $variation->final_price : $product->final_price);
-                $pointsPrice = (int) ($variation ? $variation->points_price : $product->points_price);
-                $totalPointsNeeded += ($pointsPrice * $item->quantity);
-
-                $orderItemsData[] = [
-                    'shop_item_id' => $product->id,
-                    'variation_id' => $variation?->id,
-                    'name_snapshot' => $product->name.($variation ? ' ('.implode(', ', $variation->attribute_values ?? []).')' : ''),
-                    'sku_snapshot' => $variation?->sku ?? $product->sku,
-                    'unit_price' => (string) $unitPrice,
-                    'points_price' => $pointsPrice,
-                    'quantity' => $item->quantity,
-                    'line_total' => number_format($unitPrice * $item->quantity, 2, '.', ''),
-                ];
-
-                // Decrement Stock
-                if ($manageStock) {
-                    if ($variation) {
-                        $variation->decrement('stock_quantity', $item->quantity);
-                        if ($variation->fresh()->stock_quantity <= 0) {
-                            $variation->update(['stock_status' => 'out_of_stock']);
-                        }
-                    } else {
-                        $product->decrement('stock_quantity', $item->quantity);
-                        if ($product->fresh()->stock_quantity <= 0) {
-                            $product->update(['stock_status' => 'out_of_stock']);
-                        }
-                    }
-                }
+                return ['order' => $this->formatOrder($order->fresh()), 'requires_payment' => false];
             }
 
-            // 3. Compute totals with PricingCalculator
-            $subtotal = PricingCalculator::calculateSubtotal($checkoutItems);
-            $discount = PricingCalculator::calculateDiscount($checkoutItems);
-            $tax = PricingCalculator::calculateTax($checkoutItems);
-            $shipping = PricingCalculator::calculateShipping($checkoutItems);
-            $pointDiscount = PricingCalculator::calculatePointDiscount($checkoutItems, $user);
-            $grandTotal = PricingCalculator::calculateGrandTotal($subtotal, $discount, $tax, $shipping, $pointDiscount);
-
-            // 4. Points Balance & Deduction Check
-            $userPoints = (int) ($user->points_balance ?? $user->points ?? 0);
-            $pointsUsed = 0;
-
-            if ($paymentMethod === 'points') {
-                if ($userPoints < $totalPointsNeeded) {
-                    throw new Exception("Insufficient points balance. Required: {$totalPointsNeeded} pts, Available: {$userPoints} pts.");
-                }
-                $pointsUsed = $totalPointsNeeded;
-                $grandTotal = '0.00';
-            } else {
-                if ((float) $pointDiscount > 0) {
-                    $pointsPerDollar = (float) config('ecommerce.points_per_dollar', 10);
-                    $pointsToDeduct = (int) ceil(((float) $pointDiscount) * $pointsPerDollar);
-                    $pointsToDeduct = min($userPoints, $pointsToDeduct);
-                    if ($pointsToDeduct > 0) {
-                        $pointsUsed = $pointsToDeduct;
-                    }
-                }
-            }
-
-            // 5. Create Order
-            $orderUid = 'ORD-'.now()->format('Ymd').'-'.strtoupper(Helper::generateUniqueId('orders', 'uid', 6));
-            $order = Order::create([
-                'uid' => $orderUid,
-                'user_id' => $user->id,
-                'status' => $paymentMethod === 'points' ? 'processing' : 'pending',
-                'payment_method' => $paymentMethod,
-                'payment_status' => $paymentMethod === 'points' ? 'paid' : 'unpaid',
-                'subtotal' => $subtotal,
-                'discount_amount' => $discount,
-                'tax_amount' => $tax,
-                'shipping_amount' => $shipping,
-                'total' => $grandTotal,
-                'points_used' => $pointsUsed,
-                'promo_code_id' => $data['promo_code_id'] ?? null,
-                'shipping_address' => $data['shipping_address'] ?? null,
-                'billing_address' => $data['billing_address'] ?? null,
-                'note' => $data['notes'] ?? $data['note'] ?? null,
-                'placed_at' => now(),
+            $intent = $this->stripe->createPaymentIntent([
+                'amount' => (int) round(((float) $totals['total']) * 100),
+                'currency' => strtolower((string) config('ecommerce.currency', 'USD')),
+                'automatic_payment_methods' => ['enabled' => true],
+                'description' => "Race Realm order {$order->uid}",
+                'metadata' => [
+                    'type' => 'shop_order',
+                    'order_uid' => $order->uid,
+                    'user_id' => (string) $user->id,
+                ],
             ]);
 
-            // 6. Create Order Items
-            foreach ($orderItemsData as $itemRow) {
-                $itemRow['order_id'] = $order->id;
-                OrderItem::create($itemRow);
-            }
+            $order->update(['transaction_id' => $intent->id]);
 
-            // Deduct Points
-            if ($pointsUsed > 0) {
-                if (array_key_exists('points_balance', $user->getAttributes())) {
-                    $user->decrement('points_balance', $pointsUsed);
-                }
-                if (array_key_exists('points', $user->getAttributes())) {
-                    $user->decrement('points', $pointsUsed);
-                }
-            }
-
-            // 7. Remove checked-out items from cart
-            if (! empty($cartItemIdsToRemove)) {
-                CartItem::whereIn('id', $cartItemIdsToRemove)->delete();
-            }
-
-            return $order->fresh(['items.product', 'user']);
+            return [
+                'order' => $this->formatOrder($order->fresh()),
+                'requires_payment' => true,
+                'client_secret' => $intent->client_secret,
+                'payment_intent_id' => $intent->id,
+                'publishable_key' => $this->stripe->publishableKey(),
+            ];
         });
     }
 
     /**
-     * Create Stripe PaymentIntent and Checkout Session for an existing order (fallback/legacy).
+     * Called by the app after the payment sheet closes. Stripe is asked
+     * directly, so the app cannot mark an order paid on its own.
      *
      * @return array<string, mixed>
      */
-    public function createStripePayment(Order $order): array
+    public function confirmPayment(User $user, string $uid): array
     {
-        $stripeSecret = config('services.stripe.secret') ?? env('STRIPE_SECRET');
-        $publishableKey = config('services.stripe.key') ?? env('STRIPE_KEY');
-
-        $result = [
-            'client_secret' => null,
-            'payment_intent_id' => null,
-            'checkout_url' => null,
-            'session_id' => null,
-            'publishable_key' => $publishableKey,
-        ];
-
-        if (! $stripeSecret || (float) $order->total <= 0) {
-            return $result;
+        $order = Order::query()->where('uid', $uid)->where('user_id', $user->id)->first();
+        if (! $order) {
+            throw new ApiException('Order not found.', 404);
         }
 
-        try {
-            $stripe = new StripeClient($stripeSecret);
-            $amountInCents = (int) round(((float) $order->total) * 100);
+        if ($order->payment_status !== 'paid') {
+            if ($order->payment_method !== 'stripe' || ! $order->transaction_id) {
+                throw new ApiException('This order is not paid by card.', 422);
+            }
 
-            // 1. Create PaymentIntent (for mobile SDKs / Elements client_secret)
-            $paymentIntent = $stripe->paymentIntents->create([
-                'amount' => $amountInCents,
-                'currency' => 'usd',
-                'automatic_payment_methods' => ['enabled' => true],
-                'metadata' => [
-                    'order_uid' => (string) $order->uid,
-                    'order_id' => (string) $order->id,
-                    'user_id' => (string) $order->user_id,
-                    'type' => 'shop_order',
-                ],
-                'description' => "Order #{$order->uid}",
-            ]);
+            $intent = $this->stripe->retrievePaymentIntent($order->transaction_id);
+            $expected = (int) round(((float) $order->total) * 100);
 
-            // 2. Create Checkout Session (for web redirection / hosted checkout)
-            $session = $stripe->checkout->sessions->create([
-                'line_items' => [[
-                    'price_data' => [
-                        'currency' => 'usd',
-                        'product_data' => [
-                            'name' => 'Order #'.$order->uid,
-                            'description' => 'Payment for Order #'.$order->uid,
-                        ],
-                        'unit_amount' => $amountInCents,
-                    ],
-                    'quantity' => 1,
-                ]],
-                'mode' => 'payment',
-                'success_url' => url('/api/v1/orders/'.$order->uid),
-                'cancel_url' => url('/api/v1/orders/'.$order->uid),
-                'metadata' => [
-                    'order_uid' => (string) $order->uid,
-                    'order_id' => (string) $order->id,
-                    'user_id' => (string) $order->user_id,
-                    'type' => 'shop_order',
-                ],
-                'payment_intent_data' => [
-                    'metadata' => [
-                        'order_uid' => (string) $order->uid,
-                        'order_id' => (string) $order->id,
-                        'user_id' => (string) $order->user_id,
-                        'type' => 'shop_order',
-                    ],
-                ],
-            ]);
-
-            $result['client_secret'] = $paymentIntent->client_secret;
-            $result['payment_intent_id'] = $paymentIntent->id;
-            $result['checkout_url'] = $session->url;
-            $result['session_id'] = $session->id;
-        } catch (Exception $e) {
-            Log::error('Stripe Payment Creation Error for Order '.$order->uid.': '.$e->getMessage());
+            if ($intent->status === 'succeeded' && (int) $intent->amount === $expected) {
+                $this->markPaid($order);
+            } elseif ($intent->status !== 'processing') {
+                throw new ApiException("The payment wasn't completed. You can try again.", 422);
+            }
         }
 
-        return $result;
+        return $this->formatOrder($order->fresh());
     }
 
     /**
-     * Handle Stripe webhook events for shop orders.
-     * Supports both existing order updates and metadata-based order creations.
+     * Completes an order once: takes stock and points and clears the bought
+     * items from the cart. Safe to call from the confirm call and the webhook
+     * at the same time.
+     */
+    public function markPaid(Order $order): void
+    {
+        $paid = DB::transaction(function () use ($order): ?Order {
+            $order = Order::query()->lockForUpdate()->with('items')->find($order->id);
+            if (! $order || $order->payment_status === 'paid') {
+                return null;
+            }
+
+            foreach ($order->items as $item) {
+                $this->takeStock($item->shop_item_id, $item->variation_id, (int) $item->quantity);
+            }
+
+            if ($order->points_used > 0 && $order->user_id) {
+                $user = User::query()->lockForUpdate()->find($order->user_id);
+                $take = min((int) $order->points_used, (int) $user?->points_balance);
+                if ($take < $order->points_used) {
+                    Log::warning("Order {$order->uid}: only {$take} of {$order->points_used} points were left to deduct.");
+                }
+                if ($take > 0) {
+                    $user->decrement('points_balance', $take);
+                }
+            }
+
+            $this->removeFromCart($order);
+
+            $order->update([
+                'status' => in_array($order->status, ['pending', 'processing'], true) ? 'processing' : $order->status,
+                'payment_status' => 'paid',
+                'placed_at' => now(),
+            ]);
+
+            return $order;
+        });
+
+        if ($paid) {
+            OrderPaymentStatusUpdated::dispatch($paid->fresh(['user', 'items']), 'unpaid', 'paid');
+        }
+    }
+
+    /**
+     * Stripe webhook events for shop orders (signature already checked).
      */
     public function handleStripeWebhookEvent(mixed $event): void
     {
-        $type = $event->type ?? '';
-        $dataObject = $event->data->object ?? null;
-
-        if (! $dataObject) {
+        $object = $event->data->object ?? null;
+        $uid = $object->metadata->order_uid ?? null;
+        if (! $uid) {
             return;
         }
 
-        $meta = $dataObject->metadata ?? null;
-        if (! $meta) {
-            return;
-        }
-
-        $checkoutToken = $meta->checkout_token ?? null;
-        $skusJson = $meta->skus_json ?? null;
-
-        // 1. Metadata-based order creation (when no Order existed prior to payment)
-        if ($checkoutToken && $skusJson) {
-            if (in_array($type, ['checkout.session.completed', 'payment_intent.succeeded', 'charge.succeeded'])) {
-                $lock = Cache::lock("stripe_checkout_{$checkoutToken}", 20);
-                $lock->get(function () use ($dataObject, $checkoutToken, $skusJson, $meta) {
-                    $existingOrder = Order::where('checkout_token', $checkoutToken)
-                        ->orWhere('note', 'like', "%[Token: {$checkoutToken}]%")
-                        ->first();
-                    if ($existingOrder) {
-                        if ($existingOrder->payment_status !== 'paid') {
-                            $existingOrder->update([
-                                'status' => in_array($existingOrder->status, ['pending', 'processing']) ? 'processing' : $existingOrder->status,
-                                'payment_status' => 'paid',
-                                'transaction_id' => $existingOrder->transaction_id ?? $dataObject->id ?? null,
-                            ]);
-                        }
-
-                        return;
-                    }
-
-                    $userId = (int) ($meta->user_id ?? 0);
-                    $user = User::find($userId);
-                    if (! $user) {
-                        Log::error("Stripe Webhook: User {$userId} not found for Token {$checkoutToken}");
-
-                        return;
-                    }
-
-                    DB::transaction(function () use ($dataObject, $checkoutToken, $skusJson, $user, $meta) {
-                        $items = json_decode($skusJson, true) ?? [];
-                        $orderUid = 'ORD-'.now()->format('Ymd').'-'.strtoupper(Helper::generateUniqueId('orders', 'uid', 6));
-                        $pointsUsed = (int) ($meta->points_used ?? 0);
-
-                        $rawNote = (string) ($meta->note ?? '');
-                        $cleanNote = trim(preg_replace('/\[(Token|Stripe):[^\]]+\]/i', '', $rawNote));
-
-                        $order = Order::create([
-                            'uid' => $orderUid,
-                            'user_id' => $user->id,
-                            'status' => 'processing',
-                            'payment_method' => 'stripe',
-                            'payment_status' => 'paid',
-                            'subtotal' => $meta->subtotal ?? '0.00',
-                            'discount_amount' => $meta->discount_amount ?? '0.00',
-                            'tax_amount' => $meta->tax_amount ?? '0.00',
-                            'shipping_amount' => $meta->shipping_amount ?? '0.00',
-                            'total' => $meta->total ?? '0.00',
-                            'points_used' => $pointsUsed,
-                            'checkout_token' => $checkoutToken,
-                            'transaction_id' => $dataObject->id ?? null,
-                            'shipping_address' => json_decode($meta->shipping_address ?? '[]', true),
-                            'billing_address' => json_decode($meta->billing_address ?? '[]', true),
-                            'note' => $cleanNote !== '' ? $cleanNote : null,
-                            'placed_at' => now(),
-                        ]);
-
-                        // Create Order Items and Decrement Stock
-                        foreach ($items as $itemData) {
-                            $productId = $itemData['id'] ?? null;
-                            $variationId = $itemData['vid'] ?? null;
-                            $quantity = (int) ($itemData['q'] ?? 1);
-                            $unitPrice = (string) ($itemData['p'] ?? '0.00');
-                            $pointsPrice = (int) ($itemData['pts'] ?? 0);
-                            $sku = $itemData['sku'] ?? null;
-                            $name = $itemData['name'] ?? 'Product';
-
-                            OrderItem::create([
-                                'order_id' => $order->id,
-                                'shop_item_id' => $productId,
-                                'variation_id' => $variationId,
-                                'name_snapshot' => $name,
-                                'sku_snapshot' => $sku,
-                                'unit_price' => $unitPrice,
-                                'points_price' => $pointsPrice,
-                                'quantity' => $quantity,
-                                'line_total' => number_format(((float) $unitPrice) * $quantity, 2, '.', ''),
-                            ]);
-
-                            if ($variationId) {
-                                $variation = ShopItemVariation::find($variationId);
-                                if ($variation && $variation->manage_stock) {
-                                    $variation->decrement('stock_quantity', $quantity);
-                                    if ($variation->fresh()->stock_quantity <= 0) {
-                                        $variation->update(['stock_status' => 'out_of_stock']);
-                                    }
-                                }
-                            } elseif ($productId) {
-                                $product = ShopItem::find($productId);
-                                if ($product && $product->manage_stock) {
-                                    $product->decrement('stock_quantity', $quantity);
-                                    if ($product->fresh()->stock_quantity <= 0) {
-                                        $product->update(['stock_status' => 'out_of_stock']);
-                                    }
-                                }
-                            }
-                        }
-
-                        // Deduct points
-                        if ($pointsUsed > 0) {
-                            if (array_key_exists('points_balance', $user->getAttributes())) {
-                                $user->decrement('points_balance', $pointsUsed);
-                            }
-                            if (array_key_exists('points', $user->getAttributes())) {
-                                $user->decrement('points', $pointsUsed);
-                            }
-                        }
-
-                        // Clear checked-out items from cart
-                        $cartItemIds = $meta->cart_item_ids ?? '';
-                        if ($cartItemIds) {
-                            $ids = array_filter(explode(',', $cartItemIds));
-                            if (! empty($ids)) {
-                                CartItem::whereIn('id', $ids)->delete();
-                            }
-                        }
-
-                        Log::info("Order {$order->uid} created successfully via Stripe metadata webhook for user {$user->id}");
-                    });
-                });
-            }
-
-            return;
-        }
-
-        // 2. Legacy / Existing order status update
-        $orderUid = $meta->order_uid ?? null;
-        $orderId = $meta->order_id ?? null;
-
-        $order = null;
-        if ($orderUid) {
-            $order = Order::where('uid', $orderUid)->first();
-        } elseif ($orderId) {
-            $order = Order::find($orderId);
-        }
-
+        $order = Order::query()->where('uid', $uid)->first();
         if (! $order) {
             return;
         }
 
-        $lockKey = $orderUid ? "stripe_order_{$orderUid}" : "stripe_order_id_{$orderId}";
-        $lock = Cache::lock($lockKey, 20);
-        $lock->get(function () use ($order, $type) {
-            $order->refresh();
+        switch ($event->type ?? '') {
+            case 'payment_intent.succeeded':
+                $expected = (int) round(((float) $order->total) * 100);
+                if ((int) ($object->amount ?? 0) === $expected) {
+                    $this->markPaid($order);
+                } else {
+                    Log::error("Stripe webhook: amount mismatch for order {$uid}.");
+                }
+                break;
 
-            switch ($type) {
-                case 'checkout.session.completed':
-                case 'payment_intent.succeeded':
-                case 'charge.succeeded':
-                    if ($order->payment_status !== 'paid') {
-                        if ($order->points_used > 0 && $order->user) {
-                            $user = $order->user;
-                            if (array_key_exists('points_balance', $user->getAttributes())) {
-                                $user->decrement('points_balance', $order->points_used);
-                            }
-                            if (array_key_exists('points', $user->getAttributes())) {
-                                $user->decrement('points', $order->points_used);
-                            }
-                        }
+            case 'payment_intent.payment_failed':
+                Order::query()->whereKey($order->id)->where('payment_status', '!=', 'paid')
+                    ->update(['payment_status' => 'failed']);
+                break;
+        }
+    }
 
-                        $order->update([
-                            'status' => in_array($order->status, ['pending', 'processing']) ? 'processing' : $order->status,
-                            'payment_status' => 'paid',
-                        ]);
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private function placeDirectOrder(User $user, string $method, array $data): Order
+    {
+        if ($method === 'points' && ! ecommerce_feature('points_redemption', true)) {
+            throw new ApiException('Paying with points is currently turned off.', 422);
+        }
+        if ($method === 'cash' && ! ecommerce_feature('cash_checkout', true)) {
+            throw new ApiException('Cash checkout is currently turned off.', 422);
+        }
+
+        return DB::transaction(function () use ($user, $method, $data): Order {
+            // Locking the buyer keeps two checkouts from spending the same points.
+            $user = User::query()->lockForUpdate()->findOrFail($user->id);
+            [$items] = $this->resolveCheckoutItems($user, $data);
+            $lines = $this->checkAvailability($items);
+
+            if ($method === 'points') {
+                foreach ($lines as $line) {
+                    if ($line['points_price'] <= 0) {
+                        throw new ApiException("\"{$line['name_snapshot']}\" can't be bought with points.", 422);
                     }
-                    break;
-
-                case 'payment_intent.payment_failed':
-                case 'charge.failed':
-                    $order->update([
-                        'payment_status' => 'failed',
-                    ]);
-                    break;
+                }
+                $needed = array_sum(array_map(fn ($l) => $l['points_price'] * $l['quantity'], $lines));
+                if ((int) $user->points_balance < $needed) {
+                    throw new ApiException("You need {$needed} points and have {$user->points_balance}.", 422);
+                }
+                $totals = $this->totals($items, $user, false);
+                $totals['total'] = '0.00';
+                $totals['points_used'] = $needed;
+            } else {
+                $totals = $this->totals($items, $user, (bool) ($data['use_points'] ?? false));
             }
+
+            $order = $this->createOrder($user, $method, $totals, $lines, $data, paid: false);
+
+            if ($method === 'points') {
+                $this->markPaid($order);
+            } else {
+                // Cash orders reserve the goods straight away.
+                foreach ($order->items as $item) {
+                    $this->takeStock($item->shop_item_id, $item->variation_id, (int) $item->quantity);
+                }
+                if ($totals['points_used'] > 0) {
+                    $user->decrement('points_balance', $totals['points_used']);
+                }
+                $this->removeFromCart($order);
+            }
+
+            return $order->fresh(['items.product']);
         });
+    }
+
+    /**
+     * @param  Collection<int, CartItem>  $items
+     * @return array{subtotal: string, discount: string, tax: string, shipping: string, point_discount: string, total: string, points_used: int}
+     */
+    private function totals(Collection $items, User $user, bool $usePoints): array
+    {
+        $subtotal = PricingCalculator::calculateSubtotal($items);
+        $discount = PricingCalculator::calculateDiscount($items);
+        $tax = PricingCalculator::calculateTax($items);
+        $shipping = PricingCalculator::calculateShipping($items);
+        $pointDiscount = $usePoints ? PricingCalculator::calculatePointDiscount($items, $user) : '0.00';
+
+        $pointsUsed = 0;
+        if ((float) $pointDiscount > 0) {
+            $perDollar = (float) config('ecommerce.points_per_dollar', 10);
+            $pointsUsed = min((int) $user->points_balance, (int) ceil(((float) $pointDiscount) * $perDollar));
+        }
+
+        return [
+            'subtotal' => $subtotal,
+            'discount' => $discount,
+            'tax' => $tax,
+            'shipping' => $shipping,
+            'point_discount' => $pointDiscount,
+            'total' => PricingCalculator::calculateGrandTotal($subtotal, $discount, $tax, $shipping, $pointDiscount),
+            'points_used' => $pointsUsed,
+        ];
+    }
+
+    /**
+     * Checks every item can still be bought and returns the order lines.
+     *
+     * @param  Collection<int, CartItem>  $items
+     * @return array<int, array<string, mixed>>
+     */
+    private function checkAvailability(Collection $items): array
+    {
+        $lines = [];
+        foreach ($items as $item) {
+            $product = $item->product;
+            $variation = $item->variation;
+
+            if (! $product || $product->status !== 'published') {
+                throw new ApiException('"'.($product?->name ?? 'An item').'" is no longer available.', 422);
+            }
+
+            $available = $this->availableQuantity($product, $variation);
+            if ($available !== null && $available < $item->quantity) {
+                throw new ApiException($available > 0
+                    ? "Only {$available} of \"{$product->name}\" left."
+                    : "\"{$product->name}\" is out of stock.", 422);
+            }
+
+            $unitPrice = (float) ($variation ? $variation->final_price : $product->final_price);
+            $lines[] = [
+                'shop_item_id' => $product->id,
+                'variation_id' => $variation?->id,
+                'name_snapshot' => $product->name.($variation && $variation->attribute_values ? ' ('.implode(', ', $variation->attribute_values).')' : ''),
+                'sku_snapshot' => $variation?->sku ?? $product->sku,
+                'unit_price' => number_format($unitPrice, 2, '.', ''),
+                'points_price' => (int) ($variation ? $variation->points_price : $product->points_price),
+                'quantity' => (int) $item->quantity,
+                'line_total' => number_format($unitPrice * $item->quantity, 2, '.', ''),
+            ];
+        }
+
+        return $lines;
+    }
+
+    /**
+     * How many can be bought: null for unlimited, 0 when out of stock.
+     */
+    public function availableQuantity(ShopItem $product, ?ShopItemVariation $variation): ?int
+    {
+        $source = $variation ?? $product;
+        if ($source->manage_stock) {
+            return max(0, (int) $source->stock_quantity);
+        }
+
+        return $source->stock_status === 'out_of_stock' ? 0 : null;
+    }
+
+    private function takeStock(?int $productId, ?int $variationId, int $quantity): void
+    {
+        $row = $variationId
+            ? ShopItemVariation::query()->lockForUpdate()->find($variationId)
+            : ShopItem::query()->lockForUpdate()->find($productId);
+
+        if (! $row || ! $row->manage_stock) {
+            return;
+        }
+
+        $left = (int) $row->stock_quantity - $quantity;
+        $row->update([
+            'stock_quantity' => max(0, $left),
+            'stock_status' => $left > 0 ? 'in_stock' : 'out_of_stock',
+        ]);
+
+        if ($left < 0) {
+            Log::warning("Stock for item {$productId}/{$variationId} went below zero by ".abs($left).'.');
+        }
+    }
+
+    private function removeFromCart(Order $order): void
+    {
+        $cart = $this->cartService->getCart($order->user);
+        foreach ($order->items as $item) {
+            CartItem::query()
+                ->where('cart_id', $cart->id)
+                ->where('shop_item_id', $item->shop_item_id)
+                ->where('variation_id', $item->variation_id)
+                ->delete();
+        }
+    }
+
+    /**
+     * @param  array<string, mixed>  $totals
+     * @param  array<int, array<string, mixed>>  $lines
+     * @param  array<string, mixed>  $data
+     */
+    private function createOrder(User $user, string $method, array $totals, array $lines, array $data, bool $paid): Order
+    {
+        $order = Order::create([
+            'uid' => 'ORD-'.now()->format('Ymd').'-'.strtoupper(Helper::generateUniqueId('orders', 'uid', 6)),
+            'user_id' => $user->id,
+            'status' => 'pending',
+            'payment_method' => $method,
+            'payment_status' => $paid ? 'paid' : 'unpaid',
+            'subtotal' => $totals['subtotal'],
+            'discount_amount' => $totals['discount'],
+            'tax_amount' => $totals['tax'],
+            'shipping_amount' => $totals['shipping'],
+            'total' => $totals['total'],
+            'points_used' => $totals['points_used'],
+            'shipping_address' => $data['shipping_address'] ?? null,
+            'billing_address' => $data['billing_address'] ?? null,
+            'note' => $data['notes'] ?? $data['note'] ?? null,
+            'placed_at' => now(),
+        ]);
+
+        foreach ($lines as $line) {
+            OrderItem::create($line + ['order_id' => $order->id]);
+        }
+
+        return $order->load('items');
+    }
+
+    /**
+     * Resolve items for checkout from an sku list ("Buy now") or the cart.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array{0: Collection<int, CartItem>}
+     */
+    private function resolveCheckoutItems(User $user, array $data): array
+    {
+        $cart = $this->cartService->getCart($user);
+
+        if (empty($data['sku']) || ! is_array($data['sku'])) {
+            if ($cart->items->isEmpty()) {
+                throw new ApiException('Your cart is empty.', 422);
+            }
+
+            return [$cart->items];
+        }
+
+        $items = collect();
+        foreach ($data['sku'] as $entry) {
+            $code = trim((string) ($entry['code'] ?? $entry['sku'] ?? ''));
+            if ($code === '') {
+                continue;
+            }
+
+            $variation = ShopItemVariation::with('product')->where('sku', $code)->first();
+            $product = $variation ? $variation->product : ShopItem::query()->where('sku', $code)->first();
+            if (! $product) {
+                throw new ApiException("We couldn't find the item \"{$code}\".", 422);
+            }
+
+            $item = new CartItem([
+                'shop_item_id' => $product->id,
+                'variation_id' => $variation?->id,
+                'quantity' => max(1, (int) ($entry['quantity'] ?? 1)),
+                'price_snapshot' => (string) ($variation ? $variation->final_price : $product->final_price),
+                'points_snapshot' => (int) ($variation ? $variation->points_price : $product->points_price),
+            ]);
+            $item->setRelation('product', $product);
+            $item->setRelation('variation', $variation);
+            $items->push($item);
+        }
+
+        if ($items->isEmpty()) {
+            throw new ApiException('Choose at least one item.', 422);
+        }
+
+        return [$items];
+    }
+
+    /**
+     * The order as the app shows it.
+     *
+     * @return array<string, mixed>
+     */
+    public function formatOrder(Order $order): array
+    {
+        $order->loadMissing('items.product', 'items.variation');
+        $money = fn ($value): string => number_format((float) $value, 2, '.', '');
+
+        return [
+            'uid' => $order->uid,
+            'status' => $order->status,
+            'payment_status' => $order->payment_status,
+            'payment_method' => $order->payment_method,
+            'subtotal' => $money($order->subtotal),
+            'discount_amount' => $money($order->discount_amount),
+            'tax_amount' => $money($order->tax_amount),
+            'shipping_amount' => $money($order->shipping_amount),
+            'total' => $money($order->total),
+            'points_used' => (int) $order->points_used,
+            'shipping_address' => $order->shipping_address,
+            'note' => $order->note,
+            'placed_at' => ($order->placed_at ?? $order->created_at)?->toIso8601String(),
+            'items' => $order->items->map(fn (OrderItem $item): array => [
+                'name' => $item->name_snapshot,
+                'sku' => $item->sku_snapshot,
+                'slug' => $item->product?->slug,
+                'unit_price' => $money($item->unit_price),
+                'points_price' => (int) $item->points_price,
+                'quantity' => (int) $item->quantity,
+                'line_total' => $money($item->line_total),
+                'image_url' => $item->variation?->image_full_url ?: $item->product?->featured_image_full_url,
+            ])->values()->all(),
+        ];
     }
 }

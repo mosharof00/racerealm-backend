@@ -30,7 +30,8 @@ Route::middleware(['auth:api'])->prefix('v1')->group(function (): void {
     Route::delete('/cart/items/{sku}', [CartApiController::class, 'destroy']);
 
     // Checkout
-    Route::post('/checkout', [CheckoutApiController::class, 'store']);
+    Route::post('/checkout', [CheckoutApiController::class, 'store'])->middleware('throttle:20,1');
+    Route::post('/orders/{uid}/confirm-payment', [CheckoutApiController::class, 'confirmPayment'])->middleware('throttle:30,1');
 
     // Participant Orders
     Route::get('/orders', [OrderApiController::class, 'index']);

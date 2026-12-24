@@ -3,7 +3,6 @@
 namespace Modules\Ecommerce\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
-use Exception;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Modules\Ecommerce\Services\CheckoutService;
@@ -13,68 +12,48 @@ class CheckoutApiController extends Controller
     public function __construct(private readonly CheckoutService $checkoutService) {}
 
     /**
-     * Process checkout for active shopping cart.
+     * Place an order from the cart, or from an sku list for "Buy now".
      */
     public function store(Request $request): JsonResponse
     {
-        $request->validate([
-            'payment_method' => ['required', 'string'],
-            'sku' => ['nullable', 'array'],
+        $needsAddress = (bool) config('ecommerce.delivery_enabled', true);
+        $address = $needsAddress ? 'required' : 'nullable';
+
+        $data = $request->validate([
+            'payment_method' => ['required', 'string', 'in:stripe,points,cash'],
+            'use_points' => ['nullable', 'boolean'],
+            'sku' => ['nullable', 'array', 'max:50'],
             'sku.*.code' => ['required_with:sku', 'string'],
-            'sku.*.quantity' => ['nullable', 'integer', 'min:1'],
-            'shipping_address' => ['nullable', 'array'],
+            'sku.*.quantity' => ['nullable', 'integer', 'min:1', 'max:99'],
+            'shipping_address' => [$address, 'array'],
+            'shipping_address.name' => [$address, 'string', 'max:120'],
+            'shipping_address.phone' => [$address, 'string', 'max:40'],
+            'shipping_address.address_line' => [$address, 'string', 'max:255'],
+            'shipping_address.city' => [$address, 'string', 'max:120'],
+            'shipping_address.state' => ['nullable', 'string', 'max:120'],
+            'shipping_address.postal_code' => [$address, 'string', 'max:20'],
+            'shipping_address.country' => [$address, 'string', 'max:80'],
             'billing_address' => ['nullable', 'array'],
-            'notes' => ['nullable', 'string', 'max:1000'],
             'note' => ['nullable', 'string', 'max:1000'],
+            'notes' => ['nullable', 'string', 'max:1000'],
+        ], [
+            'payment_method.in' => 'Choose card or points.',
+            'shipping_address.*.required' => 'Fill in your delivery address.',
+            'shipping_address.required' => 'Fill in your delivery address.',
         ]);
 
-        try {
-            $paymentMethod = $request->input('payment_method');
+        $result = $this->checkoutService->checkout($request->user(), $data);
 
-            if ($paymentMethod === 'stripe') {
-                $stripeData = $this->checkoutService->initiateStripeCheckout(
-                    $request->user(),
-                    $request->all()
-                );
+        return $this->success($result, $result['requires_payment'] ? 'Complete the payment to place your order.' : 'Order placed successfully!', 201);
+    }
 
-                return $this->success($stripeData, 'Stripe checkout session initialized successfully.');
-            }
+    /**
+     * Check a card payment with Stripe after the payment sheet closes.
+     */
+    public function confirmPayment(Request $request, string $uid): JsonResponse
+    {
+        $order = $this->checkoutService->confirmPayment($request->user(), $uid);
 
-            $order = $this->checkoutService->processCheckout(
-                $request->user(),
-                $request->all()
-            );
-
-            $returnData = [
-                'uid' => $order->uid,
-                'status' => $order->status,
-                'payment_status' => $order->payment_status,
-                'payment_method' => $order->payment_method,
-                'subtotal' => $order->subtotal,
-                'discount_amount' => $order->discount_amount,
-                'tax_amount' => $order->tax_amount,
-                'shipping_amount' => $order->shipping_amount,
-                'total' => $order->total,
-                'shipping_address' => $order->shipping_address,
-                'billing_address' => $order->billing_address,
-                'note' => $order->note,
-                'placed_at' => $order->placed_at?->toIso8601String() ?? $order->created_at->toIso8601String(),
-                'items' => $order->items->map(function ($item) {
-                    return [
-                        'name' => $item->name_snapshot,
-                        'sku' => $item->sku_snapshot,
-                        'unit_price' => $item->unit_price,
-                        'points_price' => $item->points_price,
-                        'quantity' => $item->quantity,
-                        'line_total' => $item->line_total,
-                        'featured_image_full_url' => $item->product?->featured_image_full_url,
-                    ];
-                })->values(),
-            ];
-
-            return $this->success($returnData, 'Order placed successfully!');
-        } catch (Exception $e) {
-            return $this->error($e->getMessage(), 422);
-        }
+        return $this->success($order, $order['payment_status'] === 'paid' ? 'Payment received. Your order is placed.' : 'Your payment is still processing.');
     }
 }
