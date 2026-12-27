@@ -24,6 +24,7 @@ class ActivityLog extends Model
      */
     protected $fillable = [
         'user_id',
+        'client_uuid',
         'activity_type',
         'distance_meters',
         'duration_seconds',

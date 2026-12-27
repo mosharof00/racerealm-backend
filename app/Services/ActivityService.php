@@ -33,22 +33,24 @@ class ActivityService
         if (! empty($filters['search'])) {
             $search = trim((string) $filters['search']);
             $query->where(function ($q) use ($search): void {
-                $q->where('start_location', 'like', "%{$search}%")
-                    ->orWhere('end_location', 'like', "%{$search}%")
-                    ->orWhere('activity_type', 'like', "%{$search}%");
+                $q->whereLike('start_location', "%{$search}%")
+                    ->orWhereLike('end_location', "%{$search}%")
+                    ->orWhereLike('activity_type', "%{$search}%");
             });
         }
 
         $perPage = max(1, (int) ($filters['per_page'] ?? 15));
         $paginator = $query->orderByRaw('COALESCE(start_time, created_at) DESC')->paginate($perPage);
 
-        $now = Carbon::now();
+        // Days and weeks follow the runner's clock, not the server's.
+        $offset = (int) ($filters['tz_offset'] ?? 0);
+        $now = Carbon::now()->utcOffset($offset);
         $today = $now->copy()->startOfDay();
         $yesterday = $now->copy()->subDay()->startOfDay();
         $startOfWeek = $now->copy()->startOfWeek();
 
-        $history = collect($paginator->items())->map(function (ActivityLog $log) use ($today, $yesterday, $startOfWeek) {
-            $itemDate = ($log->start_time ?? $log->created_at)?->copy()->startOfDay();
+        $history = collect($paginator->items())->map(function (ActivityLog $log) use ($today, $yesterday, $startOfWeek, $offset) {
+            $itemDate = ($log->start_time ?? $log->created_at)?->copy()->utcOffset($offset)->startOfDay();
 
             $dateGroup = 'Older';
             if ($itemDate) {
@@ -63,7 +65,7 @@ class ActivityService
                 }
             }
 
-            return $this->formatActivityItem($log, $dateGroup);
+            return ['date_group' => $dateGroup] + $this->formatActivityItem($log);
         })->values()->all();
 
         // Calculate Weekly Summary for the current calendar week (Mon - Sun)
@@ -71,7 +73,7 @@ class ActivityService
             ->where('user_id', $user->id)
             ->whereBetween(
                 DB::raw('COALESCE(start_time, created_at)'),
-                [$startOfWeek->toDateTimeString(), $now->copy()->endOfWeek()->toDateTimeString()]
+                [$startOfWeek->copy()->utc()->toDateTimeString(), $now->copy()->endOfWeek()->utc()->toDateTimeString()]
             )
             ->get();
 
@@ -87,16 +89,14 @@ class ActivityService
                     'start' => $startOfWeek->format('Y-m-d'),
                     'end' => $now->copy()->endOfWeek()->format('Y-m-d'),
                 ],
-                // 'distance_meters' => (string) number_format($weeklyDistanceMeters, 2, '.', ''),
-                // 'distance_km' => (string) number_format($weeklyDistanceMeters / self::METERS_PER_KM, 1, '.', ''),
-                // 'distance_miles' => (string) number_format($weeklyDistanceMeters / self::METERS_PER_MILE, 1, '.', ''),
+                'distance_meters' => round($weeklyDistanceMeters, 2),
                 'distance_formatted' => number_format($weeklyDistanceMeters / self::METERS_PER_KM, 1).' Km',
-                // 'duration_seconds' => $weeklyDurationSeconds,
+                'duration_seconds' => $weeklyDurationSeconds,
                 'duration_formatted' => $this->formatDurationShort($weeklyDurationSeconds),
-                // 'calories' => $weeklyCalories,
+                'calories' => $weeklyCalories,
                 'calories_formatted' => $weeklyCalories.' Cal',
-                // 'steps' => $weeklySteps,
-                // 'total_activities' => $weeklyLogs->count(),
+                'steps' => $weeklySteps,
+                'total_activities' => $weeklyLogs->count(),
             ],
             'conversion' => [
                 'meters_per_km' => (int) self::METERS_PER_KM,
@@ -118,16 +118,21 @@ class ActivityService
      *
      * @return array<string, mixed>
      */
-    public function currentTracking(User $user, ?string $date = null): array
+    public function currentTracking(User $user, ?string $date = null, int $offset = 0): array
     {
-        $targetDate = $date ? Carbon::parse($date)->startOfDay() : Carbon::today();
+        // The day as the runner's clock shows it.
+        $targetDate = Carbon::now()->utcOffset($offset);
+        if ($date) {
+            $targetDate->setDateFrom(Carbon::parse($date));
+        }
+        $targetDate->startOfDay();
         $dateEnd = $targetDate->copy()->endOfDay();
 
         $dailyLogs = ActivityLog::query()
             ->where('user_id', $user->id)
             ->whereBetween(
                 DB::raw('COALESCE(start_time, created_at)'),
-                [$targetDate->toDateTimeString(), $dateEnd->toDateTimeString()]
+                [$targetDate->copy()->utc()->toDateTimeString(), $dateEnd->copy()->utc()->toDateTimeString()]
             )
             ->get();
 
@@ -170,6 +175,7 @@ class ActivityService
      */
     public function store(User $user, array $data): ActivityLog
     {
+        $data = $this->timesToUtc($data);
         $data['user_id'] = $user->id;
 
         if (empty($data['start_time'])) {
@@ -186,7 +192,12 @@ class ActivityService
             }
         }
 
-        $activity = ActivityLog::create($data);
+        // Sending the same recording again returns the saved one.
+        $activity = empty($data['client_uuid'])
+            ? ActivityLog::create($data)
+            : ActivityLog::query()->createOrFirst(
+                ['user_id' => $user->id, 'client_uuid' => $data['client_uuid']], $data
+            );
 
         // Auto-sync challenge progress
         $this->syncChallenges($user->id);
@@ -210,7 +221,7 @@ class ActivityService
             throw new NotFoundHttpException('Activity not found.');
         }
 
-        return $this->formatActivityItem($activity, null, true);
+        return $this->formatActivityItem($activity, true);
     }
 
     /**
@@ -242,7 +253,7 @@ class ActivityService
             }
         }
 
-        $activity->update($data);
+        $activity->update($this->timesToUtc($data));
 
         // Auto-sync challenge progress
         $this->syncChallenges($user->id);
@@ -275,11 +286,10 @@ class ActivityService
      *
      * @return array<string, mixed>
      */
-    public function formatActivityItem(ActivityLog $log, ?string $dateGroup = null, bool $includeGeometry = false): array
+    public function formatActivityItem(ActivityLog $log, bool $includeGeometry = false): array
     {
         $meters = (float) $log->distance_meters;
         $km = $meters / self::METERS_PER_KM;
-        $miles = $meters / self::METERS_PER_MILE;
 
         $duration = (int) $log->duration_seconds;
 
@@ -298,21 +308,23 @@ class ActivityService
         $item = [
             'id' => $log->id,
             'activity_type' => $log->activity_type,
-            // 'distance_meters' => (string) number_format($meters, 2, '.', ''),
-            // 'distance_km' => (string) number_format($km, 1, '.', ''),
-            // 'distance_miles' => (string) number_format($miles, 1, '.', ''),
+            'client_uuid' => $log->client_uuid,
+            'distance_meters' => round($meters, 2),
             'distance_formatted' => number_format($km, 1).' km',
-            // 'duration_seconds' => $duration,
+            'duration_seconds' => $duration,
             'duration_formatted' => $this->formatDurationShort($duration),
-            // 'calories_burned' => (int) $log->calories_burned,
+            'calories_burned' => (int) $log->calories_burned,
             'calories_formatted' => $log->calories_burned.' Cal',
-            // 'steps' => (int) $log->steps,
+            'steps' => (int) $log->steps,
             'start_location' => $startLocation,
             'end_location' => $endLocation,
             'start_time' => $log->start_time ? $log->start_time->toIso8601String() : null,
             'end_time' => $log->end_time ? $log->end_time->toIso8601String() : null,
-            // 'created_at' => $log->created_at ? $log->created_at->toIso8601String() : null,
         ];
+
+        if ($includeGeometry) {
+            $item['route_geometry'] = $log->route_geometry ?? [];
+        }
 
         return $item;
     }
@@ -347,6 +359,23 @@ class ActivityService
         $secs = $seconds % 60;
 
         return "{$hours}h {$minutes}m {$secs}s";
+    }
+
+    /**
+     * The database keeps UTC and drops any offset the phone sent.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function timesToUtc(array $data): array
+    {
+        foreach (['start_time', 'end_time'] as $key) {
+            if (! empty($data[$key])) {
+                $data[$key] = Carbon::parse($data[$key])->utc();
+            }
+        }
+
+        return $data;
     }
 
     /**

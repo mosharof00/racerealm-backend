@@ -18,7 +18,14 @@ class ActivityController extends Controller
      */
     public function index(Request $request): JsonResponse
     {
-        $result = $this->activityService->list($request->user(), $request->all());
+        $filters = $request->validate([
+            'type' => 'nullable|string|max:20',
+            'search' => 'nullable|string|max:100',
+            'page' => 'nullable|integer|min:1',
+            'per_page' => 'nullable|integer|min:1|max:100',
+            'tz_offset' => 'nullable|integer|between:-840,840',
+        ]);
+        $result = $this->activityService->list($request->user(), $filters);
 
         return $this->success($result, 'Activities retrieved successfully.');
     }
@@ -28,7 +35,13 @@ class ActivityController extends Controller
      */
     public function currentTracking(Request $request): JsonResponse
     {
-        $result = $this->activityService->currentTracking($request->user(), $request->query('date'));
+        $filters = $request->validate([
+            'date' => 'nullable|date_format:Y-m-d',
+            'tz_offset' => 'nullable|integer|between:-840,840',
+        ]);
+        $result = $this->activityService->currentTracking(
+            $request->user(), $filters['date'] ?? null, (int) ($filters['tz_offset'] ?? 0)
+        );
 
         return $this->success($result, 'Current tracking stats retrieved successfully.');
     }
@@ -41,9 +54,9 @@ class ActivityController extends Controller
         $activity = $this->activityService->store($request->user(), $request->validated());
 
         return $this->success(
-            $this->activityService->formatActivityItem($activity, null, true),
+            $this->activityService->formatActivityItem($activity, true),
             'Activity logged successfully.',
-            201
+            $activity->wasRecentlyCreated ? 201 : 200
         );
     }
 
@@ -65,7 +78,7 @@ class ActivityController extends Controller
         $activity = $this->activityService->update($request->user(), $id, $request->validated());
 
         return $this->success(
-            $this->activityService->formatActivityItem($activity, null, true),
+            $this->activityService->formatActivityItem($activity, true),
             'Activity updated successfully.'
         );
     }
