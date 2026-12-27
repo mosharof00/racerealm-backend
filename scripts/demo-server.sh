@@ -39,8 +39,10 @@ trap 'exit 0' INT TERM
 root=$PWD
 (cd public && exec php -d upload_max_filesize=25M -d post_max_size=80M -d display_errors=0 -S 127.0.0.1:$PORT \
     "$root/vendor/laravel/framework/src/Illuminate/Foundation/resources/server.php") >storage/logs/demo-web.log 2>&1 &
-php artisan queue:work --queue=high,default --tries=3 --sleep=2 >storage/logs/demo-queue.log 2>&1 &
-php artisan schedule:work >storage/logs/demo-schedule.log 2>&1 &
+# These two exit if the database restarts, so start them again when they do.
+keep() { while true; do "$@" || true; sleep 3; done; }
+keep php artisan queue:work --queue=high,default --tries=3 --sleep=2 >storage/logs/demo-queue.log 2>&1 &
+keep php artisan schedule:work >storage/logs/demo-schedule.log 2>&1 &
 ngrok http 127.0.0.1:$PORT --log=stdout >storage/logs/demo-ngrok.log 2>&1 &
 # Keep the Mac awake while the demo is up.
 caffeinate -is &
