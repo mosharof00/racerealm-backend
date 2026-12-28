@@ -23,7 +23,7 @@ class UpdateChallengeRequest extends FormRequest
             'title' => 'sometimes|required|string|max:191',
             'description' => 'nullable|string',
             'goal_type' => ['sometimes', 'required', 'string', Rule::in(ChallengeService::GOAL_TYPES)],
-            'goal_value' => 'sometimes|required|numeric|min:0',
+            'goal_value' => 'sometimes|required|numeric|gt:0',
             'thumbnail' => 'nullable|file|image|mimes:jpeg,png,jpg,gif,webp|max:10240',
             'thumbnail_url' => 'nullable|string|max:512',
             'start_date' => 'sometimes|required|date',

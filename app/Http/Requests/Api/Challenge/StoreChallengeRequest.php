@@ -23,7 +23,7 @@ class StoreChallengeRequest extends FormRequest
             'title' => 'required|string|max:191',
             'description' => 'nullable|string',
             'goal_type' => ['required', 'string', Rule::in(ChallengeService::GOAL_TYPES)],
-            'goal_value' => 'required|numeric|min:0',
+            'goal_value' => 'required|numeric|gt:0',
             'thumbnail' => 'nullable|file|image|mimes:jpeg,png,jpg,gif,webp|max:10240',
             'start_date' => 'required|date',
             'end_date' => 'required|date|after_or_equal:start_date',

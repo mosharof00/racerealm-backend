@@ -15,7 +15,6 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Schema;
 
 class ChallengeService
 {
@@ -464,16 +463,10 @@ class ChallengeService
 
     /**
      * Recompute progress for all of a user's active challenges from activity_logs.
-     * Call this from the activity-logging flow (e.g. ActivityService::store) after a new log.
-     *
-     * NOTE: the activity_logs table is not built yet; this is a no-op until it exists.
+     * Goals and progress are a step count, or meters for distance and swimming.
      */
     public function syncProgressForUser(int $userId): void
     {
-        if (! Schema::hasTable('activity_logs')) {
-            return;
-        }
-
         $now = Carbon::now();
 
         $participations = ChallengeParticipant::query()
@@ -525,7 +518,7 @@ class ChallengeService
             'thumbnail_url' => $challenge->thumbnail_url,
             'start_date' => $challenge->start_date ? $challenge->start_date->toIso8601String() : null,
             'end_date' => $challenge->end_date ? $challenge->end_date->toIso8601String() : null,
-            // 'total_participants' => (int) ($challenge->total_participants ?? 0),
+            'total_participants' => (int) ($challenge->total_participants ?? 0),
             'total_completed' => (int) ($challenge->total_completed ?? 0),
             'is_active' => $isActive,
             'share_link' => $challenge->generateShareLink('challenge'),

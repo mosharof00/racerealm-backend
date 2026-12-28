@@ -1,12 +1,15 @@
 <?php
 
+use App\Models\ActivityLog;
 use App\Models\Challenge;
+use App\Models\ChallengeParticipant;
 use App\Models\Club;
 use App\Models\ClubMember;
 use App\Models\Organization;
 use App\Models\Post;
 use App\Models\User;
 use App\Services\Api\Auth\TokenService;
+use App\Services\ChallengeService;
 use Database\Seeders\LocalRaceDemoSeeder;
 use Illuminate\Support\Str;
 
@@ -137,4 +140,47 @@ test('the club owner pins a post to the top of the club feed', function (): void
         ->assertJsonPath('data.posts.0.is_pinned', true)
         ->assertJsonPath('data.posts.0.can_pin', true)
         ->assertJsonPath('data.posts.1.is_pinned', false);
+});
+
+test('a one-day challenge counts the whole day and the organizer sees who finished', function (): void {
+    $organizerToken = app(TokenService::class)->generateTokens($this->organizer, 'organizer-phone')['access_token'];
+    $challenge = [
+        'title' => 'One Day 5 km',
+        'goal_type' => 'distance',
+        'goal_value' => 5000,
+        'start_date' => now()->startOfDay()->format('Y-m-d\TH:i:s.v\Z'),
+        'end_date' => now()->endOfDay()->format('Y-m-d\TH:i:s.v\Z'),
+    ];
+
+    $this->withToken($organizerToken)
+        ->postJson('/api/v1/clubs/harbor-runners/challenges', ['goal_value' => 0] + $challenge)
+        ->assertUnprocessable();
+    $this->withToken($organizerToken)
+        ->postJson('/api/v1/clubs/harbor-runners/challenges', $challenge)
+        ->assertSuccessful();
+
+    ChallengeParticipant::query()->create([
+        'challenge_id' => Challenge::query()->where('title', 'One Day 5 km')->value('id'),
+        'user_id' => $this->runner->id,
+        'progress_value' => 0,
+    ]);
+
+    $this->travelTo(now()->setTime(21, 0));
+    ActivityLog::query()->create([
+        'user_id' => $this->runner->id,
+        'activity_type' => 'run',
+        'start_time' => now()->subHour(),
+        'end_time' => now(),
+        'duration_seconds' => 1800,
+        'distance_meters' => 5000,
+    ]);
+    app(ChallengeService::class)->syncProgressForUser($this->runner->id);
+    $this->travelBack();
+
+    $this->withToken($organizerToken)
+        ->getJson('/api/v1/clubs/harbor-runners/challenges')
+        ->assertOk()
+        ->assertJsonPath('data.challenges.0.goal_value', fn (string $value): bool => (float) $value === 5000.0)
+        ->assertJsonPath('data.challenges.0.total_participants', 1)
+        ->assertJsonPath('data.challenges.0.total_completed', 1);
 });
