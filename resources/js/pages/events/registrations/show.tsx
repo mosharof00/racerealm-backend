@@ -44,7 +44,7 @@ interface Registration {
     user_id: number;
     event_ticket_id: number | null;
     bib_number: string | null;
-    race_status: 'pending_payment' | 'registered' | 'in_progress' | 'completed' | 'finished' | 'dns' | 'dnf';
+    race_status: 'pending_payment' | 'registered' | 'in_progress' | 'completed' | 'finished' | 'dns' | 'dnf' | 'dsq';
     recorded_time: string | null;
     attendee_data: Record<string, any> | null;
     registered_at: string | null;
@@ -75,6 +75,7 @@ const STATUS_LABELS: Record<string, string> = {
     finished: 'Finished',
     dns: 'Did Not Start',
     dnf: 'Did Not Finish',
+    dsq: 'Disqualified (DSQ)',
 };
 
 const STATUS_STYLES: Record<string, string> = {
@@ -85,6 +86,7 @@ const STATUS_STYLES: Record<string, string> = {
     in_progress: 'bg-indigo-50 text-indigo-700 border-indigo-300 dark:bg-indigo-950/50 dark:text-indigo-400 dark:border-indigo-800',
     dns: 'bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950/50 dark:text-rose-400 dark:border-rose-800',
     dnf: 'bg-rose-50 text-rose-700 border-rose-300 dark:bg-rose-950/50 dark:text-rose-400 dark:border-rose-800',
+    dsq: 'bg-red-50 text-red-700 border-red-300 dark:bg-red-950/50 dark:text-red-400 dark:border-red-800',
 };
 
 const PAYMENT_STYLES: Record<string, string> = {
@@ -206,7 +208,7 @@ export default function EventRegistrationShow({ registration }: Props) {
             return;
         }
 
-        const isDangerous = ['dns', 'dnf', 'pending_payment'].includes(newStatus);
+        const isDangerous = ['dns', 'dnf', 'dsq', 'pending_payment'].includes(newStatus);
         setPendingChange({
             type: 'status',
             oldValue: registration.race_status,
@@ -520,6 +522,7 @@ export default function EventRegistrationShow({ registration }: Props) {
                                     <option value="completed">Completed</option>
                                     <option value="dns">Did Not Start (DNS)</option>
                                     <option value="dnf">Did Not Finish (DNF)</option>
+                                    <option value="dsq">Disqualified (DSQ)</option>
                                 </select>
                             </div>
 

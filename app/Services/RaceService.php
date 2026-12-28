@@ -17,10 +17,14 @@ use Illuminate\Support\Str;
 
 class RaceService
 {
+    /** How far back the clock can be set when the start was missed. */
+    public const int MAX_CLOCK_ADJUSTMENT_MS = 12 * 60 * 60 * 1000;
+
     public function __construct(
         private readonly CertificateService $certificateService,
         private readonly RaceFinishCaptureService $finishCaptureService,
         private readonly RaceResultsService $resultsService,
+        private readonly RaceCategoryService $categoryService,
     ) {}
 
     /**
@@ -29,13 +33,13 @@ class RaceService
      * @param  array<int>  $attendeeIds
      * @return array<string, mixed>
      */
-    public function startRace(string $eventSlug, array $attendeeIds = [], ?string $runKey = null): array
+    public function startRace(string $eventSlug, array $attendeeIds = [], ?string $runKey = null, int $clockAdjustmentMs = 0): array
     {
         /** @var User $user */
         $user = Auth::user();
         $event = $this->resolveOrganizerEvent($user, $eventSlug);
 
-        return DB::transaction(function () use ($event, $user, $attendeeIds, $runKey): array {
+        return DB::transaction(function () use ($event, $user, $attendeeIds, $runKey, $clockAdjustmentMs): array {
             Event::query()->whereKey($event->id)->lockForUpdate()->firstOrFail();
             $active = RaceSession::query()->where('event_id', $event->id)->first();
             if ($active?->results_revision !== null && $active->status === 'completed') {
@@ -69,7 +73,7 @@ class RaceService
             if (! empty($attendeeIds)) {
                 $attendeeQuery->whereIn('id', $attendeeIds);
             } else {
-                $attendeeQuery->whereNotIn('race_status', ['finished', 'dnf']);
+                $attendeeQuery->whereNotIn('race_status', ['finished', 'dnf', 'dsq']);
             }
 
             $matchedIds = (clone $attendeeQuery)->pluck('id');
@@ -85,8 +89,9 @@ class RaceService
                     'run_key' => $runKey ?? (string) Str::uuid(),
                     'started_by' => $user->id,
                     'status' => 'in_progress',
-                    'started_at' => now(),
+                    'started_at' => now()->subMilliseconds($clockAdjustmentMs),
                     'ended_at' => null,
+                    'clock_adjustment_ms' => 0,
                     'timing_plan' => null,
                     'results_revision' => $runKey === null ? null : 0,
                 ]
@@ -159,6 +164,7 @@ class RaceService
                 'status' => 'prepared',
                 'started_at' => now(),
                 'ended_at' => null,
+                'clock_adjustment_ms' => 0,
                 'timing_plan' => $plan,
                 'results_revision' => 0,
             ]);
@@ -177,7 +183,8 @@ class RaceService
             $session = $this->timingSession($event, $runKey, $deviceId);
             $plan = $session->timing_plan;
             if ($session->status === 'prepared') {
-                if ($startedAtMs < $plan['prepared_at_ms'] - 5000 || $startedAtMs > now()->getTimestampMs() + 5000) {
+                // The lead phone can set its clock back when the start was missed.
+                if ($startedAtMs < $plan['prepared_at_ms'] - self::MAX_CLOCK_ADJUSTMENT_MS - 5000 || $startedAtMs > now()->getTimestampMs() + 5000) {
                     throw new ApiException('The start time is outside the saved plan. Check the timing phones’ clocks.', 409);
                 }
                 if (count($plan['devices']) !== $plan['device_count']) {
@@ -236,13 +243,13 @@ class RaceService
 
     /**
      * @param  array<int, int>  $attendeeIds
-     * @return list<array{id: int, bib_number: string|null, name: string}>
+     * @return list<array{id: int, bib_number: string|null, name: string, gender: string|null, category: string|null}>
      */
     private function timingRoster(Event $event, array $attendeeIds): array
     {
         $selected = array_fill_keys($attendeeIds, true);
         $roster = array_values(array_filter(
-            $this->buildParticipantList($event->id),
+            $this->buildParticipantList($event),
             fn (array $runner): bool => isset($selected[$runner['id']]),
         ));
         if ($roster === [] || count($roster) !== count($attendeeIds)) {
@@ -253,6 +260,8 @@ class RaceService
             'id' => $runner['id'],
             'bib_number' => $runner['bib_number'],
             'name' => $runner['name'],
+            'gender' => $runner['gender'],
+            'category' => $runner['category'],
         ], $roster);
     }
 
@@ -269,6 +278,7 @@ class RaceService
             'prepared_at_ms' => $plan['prepared_at_ms'],
             'lead_device_id' => $plan['lead_device_id'],
             'device_count' => $plan['device_count'],
+            'exclude_top_overall' => (int) $event->category_exclude_top,
             'roster' => $plan['roster'],
         ];
     }
@@ -307,12 +317,13 @@ class RaceService
     /** @return array<string, mixed> */
     private function startResult(Event $event, RaceSession $session): array
     {
-        $participants = $this->buildParticipantList($event->id);
+        $participants = $this->buildParticipantList($event);
 
         return [
             'run_key' => $session->run_key,
             'event_title' => $event->title,
             'elapsed_ms' => max(0, (int) $session->started_at->diffInMilliseconds(now())),
+            'exclude_top_overall' => (int) $event->category_exclude_top,
             'participants_count' => count($participants),
             'participants' => $participants,
         ];
@@ -390,6 +401,7 @@ class RaceService
                 'finished' => $allInEvent->where('race_status', 'finished')->count(),
                 'dnf' => $allInEvent->where('race_status', 'dnf')->count(),
                 'dns' => $allInEvent->where('race_status', 'dns')->count(),
+                'dsq' => $allInEvent->where('race_status', 'dsq')->count(),
                 'in_progress' => $allInEvent->where('race_status', 'in_progress')->count(),
                 'registered' => $allInEvent->where('race_status', 'registered')->count(),
                 'certificates_created' => $certificatesCount,
@@ -550,12 +562,15 @@ class RaceService
 
         $attendees = $query->orderBy('bib_number', 'asc')->get();
 
-        $participants = $attendees->map(function (EventAttendee $attendee): array {
+        $participants = $attendees->map(function (EventAttendee $attendee) use ($event): array {
             return [
                 'id' => (int) $attendee->id,
                 'bib_number' => $attendee->bib_number,
                 'name' => $attendee->resultName(),
                 'avatar_url' => $attendee->user?->avatar,
+                'gender' => RaceCategoryService::genderFor($attendee),
+                'category' => RaceCategoryService::categoryFor($attendee, $event),
+                'category_chosen' => $attendee->race_category !== null,
                 'race_status' => (string) $attendee->race_status,
                 'recorded_time' => $attendee->recorded_time,
                 'recorded_time_ms' => $attendee->recorded_time_ms,
@@ -571,6 +586,7 @@ class RaceService
             'run_key' => $raceSession?->run_key,
             'started_at' => $raceSession?->status === 'prepared' ? null : $raceSession?->started_at?->toISOString(),
             'session_status' => $raceSession?->status,
+            'categories' => array_column($event->race_categories ?? [], 'name'),
             'results_review_available' => $raceSession?->results_revision !== null && $raceSession->status === 'completed',
             'unassigned_finishes' => $raceSession?->run_key === null ? [] : RaceFinishCapture::query()
                 ->where('run_key', $raceSession->run_key)
@@ -586,6 +602,7 @@ class RaceService
                 'finished' => $allInEvent->where('race_status', 'finished')->count(),
                 'dnf' => $allInEvent->where('race_status', 'dnf')->count(),
                 'dns' => $allInEvent->where('race_status', 'dns')->count(),
+                'dsq' => $allInEvent->where('race_status', 'dsq')->count(),
                 'in_progress' => $allInEvent->where('race_status', 'in_progress')->count(),
                 'registered' => $allInEvent->where('race_status', 'registered')->count(),
             ],
@@ -626,6 +643,30 @@ class RaceService
         return $this->resultsService->apply($this->resolveOrganizerEvent(Auth::user(), $slug), (int) Auth::id(), $data);
     }
 
+    /** @return array<string, mixed> */
+    public function raceSettings(string $slug): array
+    {
+        return $this->categoryService->settings($this->resolveOrganizerEvent(Auth::user(), $slug));
+    }
+
+    /**
+     * @param  list<array{name: string, min_age?: int|null, max_age?: int|null}>  $categories
+     * @return array<string, mixed>
+     */
+    public function saveRaceSettings(string $slug, array $categories, int $excludeTop): array
+    {
+        return $this->categoryService->saveSettings($this->resolveOrganizerEvent(Auth::user(), $slug), $categories, $excludeTop);
+    }
+
+    /**
+     * @param  array{race_category?: string|null, gender?: string}  $data
+     * @return array<string, mixed>
+     */
+    public function saveRunnerDetails(string $slug, int $attendeeId, array $data): array
+    {
+        return $this->categoryService->saveRunner($this->resolveOrganizerEvent(Auth::user(), $slug), $attendeeId, $data);
+    }
+
     /**
      * Resolve and validate the organizer owns the event.
      */
@@ -655,22 +696,24 @@ class RaceService
      *
      * @return array<int, array<string, mixed>>
      */
-    private function buildParticipantList(int $eventId): array
+    private function buildParticipantList(Event $event): array
     {
         return EventAttendee::query()
-            ->where('event_id', $eventId)
+            ->where('event_id', $event->id)
             ->where('race_status', '!=', 'pending_payment')
             ->timedByOrganizer()
             ->with('user')
             ->orderBy('bib_number', 'asc')
             ->orderBy('id')
             ->get()
-            ->map(function (EventAttendee $attendee): array {
+            ->map(function (EventAttendee $attendee) use ($event): array {
                 return [
                     'id' => (int) $attendee->id,
                     'bib_number' => $attendee->bib_number,
                     'name' => $attendee->resultName(),
                     'avatar_url' => $attendee->user?->avatar,
+                    'gender' => RaceCategoryService::genderFor($attendee),
+                    'category' => RaceCategoryService::categoryFor($attendee, $event),
                     'race_status' => (string) $attendee->race_status,
                     'recorded_time' => $attendee->recorded_time,
                     'recorded_time_ms' => $attendee->recorded_time_ms,

@@ -331,14 +331,19 @@ class EventService
             'registered' => 3,
             'dnf' => 4,
             'dns' => 5,
+            'dsq' => 6,
         ];
+        $places = app(RaceCategoryService::class)->placesFor($event);
 
-        $attendees = $query->get()->filter(function (EventAttendee $attendee) use ($filters): bool {
+        $attendees = $query->get()->filter(function (EventAttendee $attendee) use ($filters, $event): bool {
             $user = $attendee->user;
             $data = $attendee->attendee_data ?? [];
-            $gender = strtolower((string) ($data['gender'] ?? $user?->gender ?? ''));
+            $gender = RaceCategoryService::genderFor($attendee);
 
             if (! empty($filters['gender']) && $filters['gender'] !== 'all' && $gender !== $filters['gender']) {
+                return false;
+            }
+            if (! empty($filters['category']) && RaceCategoryService::categoryFor($attendee, $event) !== $filters['category']) {
                 return false;
             }
 
@@ -378,8 +383,14 @@ class EventService
                 'title' => $event->title,
                 'total_participants' => $attendees->count(),
             ],
+            'categories' => array_column($event->race_categories ?? [], 'name'),
             'leaderboard' => collect($paginator->items())->values()->map(
-                fn (EventAttendee $attendee, int $index): array => $this->formatLeaderboardAttendee($attendee, $event, $offset + $index + 1)
+                fn (EventAttendee $attendee, int $index): array => [
+                    ...$this->formatLeaderboardAttendee($attendee, $event, $offset + $index + 1),
+                    'category' => RaceCategoryService::categoryFor($attendee, $event),
+                    'gender_rank' => $places[$attendee->id]['gender_rank'] ?? null,
+                    'category_rank' => $places[$attendee->id]['category_rank'] ?? null,
+                ]
             )->all(),
             'pagination' => $this->paginationData($paginator),
         ];
@@ -402,9 +413,11 @@ class EventService
         $rows = collect($session->published_results ?? [])->concat($virtual)->filter(function (array $row) use ($filters, $search): bool {
             $gender = $filters['gender'] ?? 'all';
             $age = $filters['age_group'] ?? 'all';
+            $category = $filters['category'] ?? '';
 
             return ($gender === 'all' || mb_strtolower((string) $row['gender']) === $gender)
                 && ($age === 'all' || $row['age_group'] === $age)
+                && ($category === '' || ($row['category'] ?? null) === $category)
                 && ($search === '' || collect([$row['bib_number'], $row['name'], $row['username']])
                     ->contains(fn ($value): bool => str_contains(mb_strtolower((string) $value), $search)));
         })->values();
@@ -422,6 +435,7 @@ class EventService
         return [
             'event' => ['slug' => $event->slug, 'title' => $event->title, 'total_participants' => $rows->count()],
             'results_status' => $session->results_published_at === null ? 'unpublished' : 'published',
+            'categories' => array_column($event->race_categories ?? [], 'name'),
             'leaderboard' => collect($paginator->items())->map(function (array $row) use ($event): array {
                 unset($row['id']);
 
@@ -450,7 +464,10 @@ class EventService
                 'name' => $attendee->resultName(),
                 'username' => $attendee->user?->username,
                 'avatar_url' => $attendee->user?->avatar,
-                'gender' => $attendee->attendee_data['gender'] ?? $attendee->user?->gender,
+                'gender' => RaceCategoryService::genderFor($attendee),
+                'category' => RaceCategoryService::categoryFor($attendee, $event),
+                'gender_rank' => null,
+                'category_rank' => null,
                 'age_group' => RaceResultsService::ageGroup($attendee->attendee_data['date_of_birth'] ?? $attendee->user?->date_of_birth),
                 'race_status' => $attendee->race_status,
                 'recorded_time_ms' => $attendee->resultElapsedMs(),
@@ -743,7 +760,7 @@ class EventService
                     'organization_id', 'description', 'type', 'category_id', 'distance_meters',
                     'start_date', 'end_date', 'location_name', 'latitude', 'longitude', 'cover_url',
                     'auto_assign_race_bib', 'visibility', 'required_attendee_info', 'reminder',
-                    'has_recurrence', 'sections',
+                    'has_recurrence', 'sections', 'race_categories', 'category_exclude_top',
                 ]),
                 'title' => $title,
                 'slug' => Helper::makeSlug($title, 'events'),

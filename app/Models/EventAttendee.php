@@ -18,6 +18,7 @@ class EventAttendee extends Model
         'race_status',
         'recorded_time',
         'recorded_time_ms',
+        'race_category',
         'attendee_data',
         'registered_at',
     ];

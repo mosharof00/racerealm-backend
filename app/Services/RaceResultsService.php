@@ -38,13 +38,18 @@ class RaceResultsService
                 'run_key' => $session->run_key,
                 'revision' => $session->results_revision,
                 'published_at' => $session->results_published_at?->toISOString(),
+                'clock_adjustment_ms' => $session->clock_adjustment_ms,
+                'categories' => array_column($event->race_categories ?? [], 'name'),
+                'exclude_top_overall' => (int) $event->category_exclude_top,
                 'standings' => $standings,
                 'captures' => $captures->map(fn (RaceFinishCapture $capture): array => [
                     'operation_id' => $capture->operation_id,
-                    'elapsed_ms' => $capture->elapsed_ms,
+                    'elapsed_ms' => $capture->elapsed_ms + $session->clock_adjustment_ms,
                     'duplicate' => $capture->duplicate_of !== null,
                     'original_attendee_id' => $capture->original_attendee_id,
-                    'original_elapsed_ms' => $official[$capture->duplicate_of] ?? null,
+                    'original_elapsed_ms' => isset($official[$capture->duplicate_of])
+                        ? $official[$capture->duplicate_of] + $session->clock_adjustment_ms
+                        : null,
                 ])->all(),
                 'history' => RaceResultEdit::query()->where('race_session_id', $session->id)->latest('id')
                     ->with('actor:id,first_name,last_name,username')
@@ -73,7 +78,7 @@ class RaceResultsService
                 throw new ApiException('The race has changed. Reload results before reviewing.', 409);
             }
             $payload = array_intersect_key($data, array_flip([
-                'action', 'reason', 'attendee_id', 'capture_id', 'race_status', 'elapsed_ms',
+                'action', 'reason', 'attendee_id', 'capture_id', 'race_status', 'elapsed_ms', 'adjustment_ms',
             ]));
             $previousEdit = RaceResultEdit::query()->where('race_session_id', $session->id)
                 ->where('operation_id', $data['operation_id'])->first();
@@ -91,6 +96,7 @@ class RaceResultsService
             [$before, $after] = match ($data['action']) {
                 'publish' => $this->publish($session),
                 'correct' => $this->correct($session, $data),
+                'adjust_clock' => $this->adjustClock($session, $data['adjustment_ms']),
                 default => $this->reviewCapture($session, $data),
             };
             $session->increment('results_revision');
@@ -159,6 +165,32 @@ class RaceResultsService
         return [$before, $this->row($attendee)];
     }
 
+    /**
+     * The clock was started late or early: move every finish time by the same amount.
+     * The phones' original captures stay as they were recorded.
+     *
+     * @return array{array<string, int>, array<string, int>}
+     */
+    private function adjustClock(RaceSession $session, int $adjustmentMs): array
+    {
+        $total = $session->clock_adjustment_ms + $adjustmentMs;
+        $finished = $session->attendees()->where('race_status', 'finished')->whereNotNull('recorded_time_ms');
+        $fastest = (clone $finished)->min('recorded_time_ms');
+        $fastestPending = $this->pendingCaptures($session)->min('elapsed_ms');
+        if (($fastest !== null && $fastest + $adjustmentMs <= 0) || ($fastestPending !== null && $fastestPending + $total <= 0)) {
+            throw new ApiException('That would put a finish before the start of the race.', 422);
+        }
+
+        (clone $finished)->update([
+            'recorded_time_ms' => DB::raw("recorded_time_ms + ({$adjustmentMs})"),
+            'recorded_time' => DB::raw("(recorded_time_ms + ({$adjustmentMs})) / 1000"),
+        ]);
+        $before = ['clock_adjustment_ms' => $session->clock_adjustment_ms];
+        $session->update(['clock_adjustment_ms' => $total]);
+
+        return [$before, ['clock_adjustment_ms' => $total]];
+    }
+
     /** @param array<string, mixed> $data */
     private function reviewCapture(RaceSession $session, array $data): array
     {
@@ -181,11 +213,11 @@ class RaceResultsService
 
         $before = [
             'capture_id' => $capture->operation_id,
-            'capture_elapsed_ms' => $capture->elapsed_ms,
+            'capture_elapsed_ms' => $capture->elapsed_ms + $session->clock_adjustment_ms,
             'result' => $attendee ? $this->row($attendee) : null,
         ];
         if ($attendee) {
-            $this->saveResult($attendee, 'finished', $capture->elapsed_ms);
+            $this->saveResult($attendee, 'finished', $capture->elapsed_ms + $session->clock_adjustment_ms);
         }
         if ($data['action'] === 'assign') {
             $capture->attendee_id = $attendee->id;
@@ -222,7 +254,9 @@ class RaceResultsService
     /** @return list<array<string, mixed>> */
     private function standings(RaceSession $session): array
     {
-        $rows = $session->attendees()->with('user')->get()->map(fn (EventAttendee $attendee): array => $this->row($attendee))
+        $event = $session->event()->firstOrFail();
+        $rows = $session->attendees()->with('user')->get()
+            ->map(fn (EventAttendee $attendee): array => [...$this->row($attendee), 'category' => RaceCategoryService::categoryFor($attendee, $event)])
             ->all();
         // Compare tuples directly so the order is identical in preview and publication.
         usort($rows, fn (array $a, array $b): int => [
@@ -231,22 +265,7 @@ class RaceResultsService
             $b['race_status'] !== 'finished', $b['recorded_time_ms'] ?? PHP_INT_MAX, $b['id'],
         ]);
 
-        $rank = null;
-        $lastTime = null;
-        foreach ($rows as $index => &$row) {
-            $time = $row['recorded_time_ms'];
-            $row['rank'] = null;
-            if ($row['race_status'] === 'finished' && $time !== null) {
-                if ($time !== $lastTime) {
-                    $rank = $index + 1;
-                    $lastTime = $time;
-                }
-                $row['rank'] = $rank;
-            }
-        }
-        unset($row);
-
-        return $rows;
+        return RaceCategoryService::withPlaces($rows, (int) $event->category_exclude_top);
     }
 
     /** @return array<string, mixed> */
@@ -261,7 +280,8 @@ class RaceResultsService
             'name' => $attendee->resultName(),
             'username' => $attendee->user?->username,
             'avatar_url' => $attendee->user?->avatar,
-            'gender' => $data['gender'] ?? $attendee->user?->gender,
+            'gender' => RaceCategoryService::genderFor($attendee),
+            'category_chosen' => $attendee->race_category !== null,
             'age_group' => self::ageGroup($data['date_of_birth'] ?? $attendee->user?->date_of_birth),
             'race_status' => $attendee->race_status,
             'recorded_time_ms' => $time,

@@ -217,7 +217,7 @@
             <div class="recipient-name">{{ $recipientName }}</div>
 
             <div class="completion-desc">for successfully participating in and completing the official race</div>
-            <div class="event-title">{{ $eventTitle }}</div>
+            <div class="event-title">{{ $eventTitle }}@if($categoryPlace ?? null) <span style="font-size: 0.6em; font-weight: normal;">({{ $categoryPlace }})</span>@endif</div>
 
             <table class="stats-table">
                 <tr>

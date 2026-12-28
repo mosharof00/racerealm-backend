@@ -127,6 +127,7 @@ class EventController extends Controller
         $filters = $request->validate([
             'search' => 'nullable|string|max:255',
             'gender' => 'nullable|string|in:all,male,female,other',
+            'category' => 'nullable|string|max:60',
             'age_group' => 'nullable|string|in:all,under_18,18-29,30-39,40-49,50+,50 ,50_plus,50-plus',
             'per_page' => 'nullable|integer|min:1|max:100',
         ]);

@@ -103,7 +103,7 @@ class RaceFinishCaptureService
             $attendee = $this->availableAttendee($session, $attendeeId);
             $previousStatus = $attendee->race_status;
             $capture->update(['attendee_id' => $attendeeId]);
-            $this->updateResult($attendee, $capture);
+            $this->updateResult($attendee, $capture, $session->clock_adjustment_ms);
             if ($session->results_revision !== null) {
                 $session->increment('results_revision');
                 RaceResultEdit::query()->create([
@@ -118,7 +118,7 @@ class RaceFinishCaptureService
                         'id' => $attendeeId,
                         'name' => $attendee->resultName(),
                         'bib_number' => $attendee->bib_number,
-                        'recorded_time_ms' => $capture->elapsed_ms,
+                        'recorded_time_ms' => $capture->elapsed_ms + $session->clock_adjustment_ms,
                         'race_status' => 'finished',
                     ]],
                 ]);
@@ -169,12 +169,13 @@ class RaceFinishCaptureService
         return $attendee;
     }
 
-    private function updateResult(EventAttendee $attendee, RaceFinishCapture $capture): void
+    private function updateResult(EventAttendee $attendee, RaceFinishCapture $capture, int $adjustmentMs = 0): void
     {
+        $elapsedMs = $capture->elapsed_ms + $adjustmentMs;
         $attendee->update([
             'race_status' => 'finished',
-            'recorded_time' => intdiv($capture->elapsed_ms, 1000),
-            'recorded_time_ms' => $capture->elapsed_ms,
+            'recorded_time' => intdiv($elapsedMs, 1000),
+            'recorded_time_ms' => $elapsedMs,
         ]);
     }
 

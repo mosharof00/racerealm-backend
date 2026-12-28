@@ -21,12 +21,14 @@ class RaceController extends Controller
             'attendee_ids' => 'nullable|array',
             'attendee_ids.*' => 'integer|exists:event_attendees,id',
             'run_key' => 'nullable|uuid',
+            'clock_adjustment_ms' => 'nullable|integer|min:0|max:'.RaceService::MAX_CLOCK_ADJUSTMENT_MS,
         ]);
 
         $data = $this->raceService->startRace(
             $slug,
             $validated['attendee_ids'] ?? [],
             isset($validated['run_key']) ? strtolower($validated['run_key']) : null,
+            (int) ($validated['clock_adjustment_ms'] ?? 0),
         );
 
         return $this->success($data, 'Race started successfully.');
@@ -103,7 +105,7 @@ class RaceController extends Controller
             'attendee_id' => 'nullable|integer|exists:event_attendees,id',
             'bib_number' => 'nullable|string',
             'racer_name' => 'nullable|string|max:255',
-            'race_status' => 'nullable|string|in:registered,in_progress,finished,dnf,dns',
+            'race_status' => 'nullable|string|in:registered,in_progress,finished,dnf,dns,dsq',
             'recorded_time' => 'nullable|integer|min:0|max:2147483647',
         ]);
 
@@ -164,15 +166,16 @@ class RaceController extends Controller
             'run_key' => 'required|uuid',
             'operation_id' => 'required|uuid',
             'revision' => 'required|integer|min:0',
-            'action' => 'required|in:assign,dismiss,use_capture,correct,publish',
+            'action' => 'required|in:assign,dismiss,use_capture,correct,adjust_clock,publish',
             'reason' => 'exclude_if:action,publish|required|string|max:300',
             'capture_id' => 'exclude_unless:action,assign,dismiss,use_capture|required|uuid',
             'attendee_id' => 'exclude_unless:action,assign,correct|required|integer|min:1',
-            'race_status' => 'exclude_unless:action,correct|required|in:finished,dnf,dns',
+            'race_status' => 'exclude_unless:action,correct|required|in:finished,dnf,dns,dsq',
             'elapsed_ms' => [
                 Rule::excludeIf($request->input('action') !== 'correct' || $request->input('race_status') !== 'finished'),
                 'required', 'integer', 'min:0', 'max:2147483647999',
             ],
+            'adjustment_ms' => 'exclude_unless:action,adjust_clock|required|integer|not_in:0|between:-'.RaceService::MAX_CLOCK_ADJUSTMENT_MS.','.RaceService::MAX_CLOCK_ADJUSTMENT_MS,
         ]);
 
         foreach (['run_key', 'operation_id', 'capture_id'] as $field) {
@@ -180,7 +183,7 @@ class RaceController extends Controller
                 $data[$field] = strtolower($data[$field]);
             }
         }
-        foreach (['revision', 'attendee_id', 'elapsed_ms'] as $field) {
+        foreach (['revision', 'attendee_id', 'elapsed_ms', 'adjustment_ms'] as $field) {
             if (isset($data[$field])) {
                 $data[$field] = (int) $data[$field];
             }
@@ -189,13 +192,45 @@ class RaceController extends Controller
         return $this->success($this->raceService->applyResultsAction($slug, $data));
     }
 
+    public function settings(string $slug): JsonResponse
+    {
+        return $this->success($this->raceService->raceSettings($slug));
+    }
+
+    public function saveSettings(Request $request, string $slug): JsonResponse
+    {
+        $data = $request->validate([
+            'categories' => 'present|array|list|max:30',
+            'categories.*' => 'required|array:name,min_age,max_age',
+            'categories.*.name' => 'required|string|max:60',
+            'categories.*.min_age' => 'nullable|integer|min:0|max:120',
+            'categories.*.max_age' => 'nullable|integer|min:0|max:120',
+            'exclude_top_overall' => 'required|integer|min:0|max:10',
+        ]);
+
+        return $this->success(
+            $this->raceService->saveRaceSettings($slug, $data['categories'], (int) $data['exclude_top_overall']),
+            'Race categories saved.',
+        );
+    }
+
+    public function saveRunner(Request $request, string $slug, int $attendeeId): JsonResponse
+    {
+        $data = $request->validate([
+            'race_category' => 'nullable|string|max:60',
+            'gender' => 'sometimes|required|in:male,female,other',
+        ]);
+
+        return $this->success($this->raceService->saveRunnerDetails($slug, $attendeeId, $data), 'Runner updated.');
+    }
+
     /**
      * List participants and race overview for the event.
      */
     public function participants(Request $request, string $slug): JsonResponse
     {
         $filters = $request->validate([
-            'race_status' => 'nullable|string|in:all,registered,in_progress,finished,dnf,dns',
+            'race_status' => 'nullable|string|in:all,registered,in_progress,finished,dnf,dns,dsq',
             'query' => 'nullable|string',
         ]);
 

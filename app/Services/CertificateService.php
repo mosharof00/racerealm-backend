@@ -44,12 +44,14 @@ class CertificateService
             ->values();
 
         $ranks = [];
+        $categoryPlaces = [];
         foreach ($finishedAttendees as $index => $finishedAttendee) {
             $ranks[$finishedAttendee->id] = $index + 1;
         }
 
         if ($publishedResults !== null) {
             $ranks = array_column($publishedResults, 'rank', 'id');
+            $categoryPlaces = array_map(RaceCategoryService::placeLabel(...), array_column($publishedResults, null, 'id'));
         }
 
         $generatedCount = 0;
@@ -61,7 +63,7 @@ class CertificateService
 
             try {
                 $rank = $ranks[$attendee->id] ?? null;
-                $cert = $this->generateCertificateForAttendee($event, $attendee, $rank);
+                $cert = $this->generateCertificateForAttendee($event, $attendee, $rank, $categoryPlaces[$attendee->id] ?? null);
 
                 if ($cert) {
                     $generatedCount++;
@@ -81,7 +83,7 @@ class CertificateService
     /**
      * Generate and store a PDF certificate for a single attendee.
      */
-    public function generateCertificateForAttendee(Event $event, EventAttendee $attendee, ?int $rank = null): ?Certificate
+    public function generateCertificateForAttendee(Event $event, EventAttendee $attendee, ?int $rank = null, ?string $categoryPlace = null): ?Certificate
     {
         $user = $attendee->user;
         if (! $user) {
@@ -146,6 +148,7 @@ class CertificateService
             'finishTime' => $finishTime,
             'raceStatus' => $attendee->race_status,
             'rank' => $rank,
+            'categoryPlace' => $categoryPlace,
             'issuedDate' => $issuedDate,
             'certificateId' => $certCode,
             'title' => "Certificate of Completion - {$event->title}",

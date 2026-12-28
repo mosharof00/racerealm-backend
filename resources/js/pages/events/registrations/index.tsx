@@ -39,7 +39,7 @@ interface Registration {
     user_id: number;
     event_ticket_id: number | null;
     bib_number: string | null;
-    race_status: 'pending_payment' | 'registered' | 'in_progress' | 'completed' | 'finished' | 'dns' | 'dnf';
+    race_status: 'pending_payment' | 'registered' | 'in_progress' | 'completed' | 'finished' | 'dns' | 'dnf' | 'dsq';
     recorded_time: string | null;
     attendee_data: Record<string, any> | null;
     registered_at: string | null;
@@ -139,6 +139,12 @@ export default function EventRegistrationsIndex({ registrations, events, filters
                         Did Not Finish
                     </Badge>
                 );
+            case 'dsq':
+                return (
+                    <Badge variant="destructive" className="bg-red-50 text-red-700 border-red-300 dark:bg-red-950/50 dark:text-red-400">
+                        Disqualified
+                    </Badge>
+                );
             default:
                 return (
                     <Badge variant="outline" className="capitalize">
@@ -209,6 +215,7 @@ export default function EventRegistrationsIndex({ registrations, events, filters
                             <option value="completed">Completed</option>
                             <option value="dns">Did Not Start (DNS)</option>
                             <option value="dnf">Did Not Finish (DNF)</option>
+                            <option value="dsq">Disqualified (DSQ)</option>
                         </select>
                     </div>
                 </div>

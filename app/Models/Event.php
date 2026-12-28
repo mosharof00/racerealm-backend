@@ -36,6 +36,8 @@ class Event extends Model
         'has_recurrence',
         'sections',
         'is_featured',
+        'race_categories',
+        'category_exclude_top',
     ];
 
     protected function casts(): array
@@ -51,6 +53,8 @@ class Event extends Model
             'latitude' => 'string',
             'longitude' => 'string',
             'sections' => 'array',
+            'race_categories' => 'array',
+            'category_exclude_top' => 'integer',
         ];
     }
 

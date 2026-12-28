@@ -81,7 +81,7 @@ class EventRegistrationController extends Controller
     public function updateStatus(Request $request, EventAttendee $attendee): RedirectResponse
     {
         $validated = $request->validate([
-            'race_status' => ['required', 'string', 'in:pending_payment,registered,in_progress,completed,dns,dnf'],
+            'race_status' => ['required', 'string', 'in:pending_payment,registered,in_progress,completed,finished,dns,dnf,dsq'],
         ]);
 
         $newStatus = $validated['race_status'];

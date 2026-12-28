@@ -62,6 +62,8 @@ class ProcessRecurringEventsCommand extends Command
                     'reminder' => $oldEvent->reminder,
                     'has_recurrence' => true,
                     'sections' => $oldEvent->sections,
+                    'race_categories' => $oldEvent->race_categories,
+                    'category_exclude_top' => $oldEvent->category_exclude_top,
                     'is_featured' => false,
                 ]);
 

@@ -6,6 +6,7 @@ use App\Enums\NotificationType;
 use App\Models\EventAttendee;
 use App\Models\RaceSession;
 use App\Services\NotificationService;
+use App\Services\RaceCategoryService;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
 
@@ -24,14 +25,16 @@ class NotifyRaceResultsPublished implements ShouldQueue
             return;
         }
 
-        $ranks = collect($session->published_results ?? [])->pluck('rank', 'id');
+        $results = collect($session->published_results ?? [])->keyBy('id');
 
         $session->attendees()->with('user')->whereNotNull('user_id')->get()
-            ->each(function (EventAttendee $attendee) use ($event, $ranks): void {
-                $rank = $ranks->get($attendee->id);
+            ->each(function (EventAttendee $attendee) use ($event, $results): void {
+                $result = $results->get($attendee->id, []);
+                $rank = $result['rank'] ?? null;
+                $category = RaceCategoryService::placeLabel($result);
                 $body = $rank === null
                     ? "Official results for '{$event->title}' are now available."
-                    : "Official results for '{$event->title}' are in. You placed #{$rank}.";
+                    : "Official results for '{$event->title}' are in. You placed #{$rank}".($category === null ? '.' : " overall and {$category}.");
 
                 NotificationService::send(
                     user: $attendee->user,
@@ -45,6 +48,7 @@ class NotifyRaceResultsPublished implements ShouldQueue
                         'event_slug' => $event->slug,
                         'event_title' => $event->title,
                         'rank' => $rank,
+                        'category_place' => $category,
                     ],
                 );
             });
