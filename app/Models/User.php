@@ -13,6 +13,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\Hash;
 use Laravel\Fortify\TwoFactorAuthenticatable;
 use Modules\Monetization\Models\Payment;
 use Modules\Monetization\Models\Subscription;
@@ -336,5 +337,22 @@ class User extends Authenticatable implements JWTSubject
     public function resolveRouteBinding($value, $field = null): ?self
     {
         return $this->where($field ?? (is_numeric($value) ? 'id' : 'username'), $value)->firstOrFail();
+    }
+
+    /**
+     * Finds the account for a sign-in. Phone keyboards capitalise the email and
+     * copied passwords pick up a space, so neither of those blocks a sign-in.
+     */
+    public static function findByCredentials(string $email, string $password): ?self
+    {
+        $email = trim($email);
+        $user = self::query()->where('email', $email)->first()
+            ?? self::query()->whereRaw('lower(email) = ?', [mb_strtolower($email)])->first();
+
+        if (! $user?->password) {
+            return null;
+        }
+
+        return Hash::check($password, $user->password) || Hash::check(trim($password), $user->password) ? $user : null;
     }
 }

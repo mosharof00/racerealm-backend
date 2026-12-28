@@ -5,7 +5,6 @@ namespace App\Services\Api\Auth;
 use App\Exceptions\ApiException;
 use App\Models\User;
 use Exception;
-use Illuminate\Support\Facades\Auth;
 
 class LoginService
 {
@@ -17,11 +16,8 @@ class LoginService
      */
     public function login(array $data): array
     {
-        if (! Auth::guard('api')->validate(['email' => $data['email'], 'password' => $data['password']])) {
-            throw new Exception('Invalid email or password.');
-        }
-
-        $user = User::query()->where('email', $data['email'])->first();
+        $user = User::findByCredentials($data['email'], $data['password'])
+            ?? throw new Exception('Invalid email or password.');
 
         if (config('auth.verification.enabled') && is_null($user->email_verified_at)) {
             throw new ApiException('Please verify your email address before logging in.', 403, [], 'otpVerification');

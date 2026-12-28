@@ -6,7 +6,6 @@ use App\Actions\Fortify\ResetUserPassword;
 use App\Models\User;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Support\Str;
@@ -34,17 +33,9 @@ class FortifyServiceProvider extends ServiceProvider
         $this->configureRateLimiting();
 
         Fortify::authenticateUsing(function (Request $request): ?User {
-            $user = User::query()->where('email', $request->email)->first();
+            $user = User::findByCredentials((string) $request->email, (string) $request->password);
 
-            if (! $user) {
-                return null;
-            }
-
-            if (! Hash::check($request->password, $user->password)) {
-                return null;
-            }
-
-            if (! $user->hasAnyRole(['admin', 'super-admin'])) {
+            if (! $user?->hasAnyRole(['admin', 'super-admin'])) {
                 return null;
             }
 
@@ -97,30 +88,35 @@ class FortifyServiceProvider extends ServiceProvider
         });
 
         RateLimiter::for('login', function (Request $request) {
-            $throttleKey = Str::transliterate(Str::lower((string) $request->input(Fortify::username())) . '|' . $request->ip());
+            $throttleKey = Str::transliterate(Str::lower((string) $request->input(Fortify::username())).'|'.$request->ip());
+
             return Limit::perMinute(5)->by($throttleKey);
         });
 
         RateLimiter::for('register', function (Request $request) {
-            $throttleKey = Str::transliterate(Str::lower((string) $request->input('email')) . '|' . $request->ip());
+            $throttleKey = Str::transliterate(Str::lower((string) $request->input('email')).'|'.$request->ip());
+
             return Limit::perMinute(5)->by($throttleKey);
         });
 
         // Restricts password reset requests to prevent email spam
         RateLimiter::for('password_reset', function (Request $request) {
-            $throttleKey = Str::transliterate(Str::lower((string) $request->input('email')) . '|' . $request->ip());
+            $throttleKey = Str::transliterate(Str::lower((string) $request->input('email')).'|'.$request->ip());
+
             return Limit::perMinute(3)->by($throttleKey);
         });
 
         // Prevents brute-forcing the 4 or 6 digit OTP code
         RateLimiter::for('otp_verification', function (Request $request) {
-            $throttleKey = Str::transliterate(Str::lower((string) $request->input('email')) . '|' . $request->ip());
+            $throttleKey = Str::transliterate(Str::lower((string) $request->input('email')).'|'.$request->ip());
+
             return Limit::perMinute(5)->by($throttleKey);
         });
 
         // Extremely strict limit to prevent malicious actors from draining your email/SMS quota
         RateLimiter::for('otp_resend', function (Request $request) {
-            $throttleKey = Str::transliterate(Str::lower((string) $request->input('email')) . '|' . $request->ip());
+            $throttleKey = Str::transliterate(Str::lower((string) $request->input('email')).'|'.$request->ip());
+
             return Limit::perMinute(2)->by($throttleKey);
         });
 
