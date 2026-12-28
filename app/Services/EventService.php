@@ -398,7 +398,8 @@ class EventService
         }
         $session = $event->raceSession;
         $search = mb_strtolower(trim((string) ($filters['search'] ?? '')));
-        $rows = collect($session->published_results ?? [])->filter(function (array $row) use ($filters, $search): bool {
+        $virtual = $session->results_published_at === null ? [] : $this->virtualFinishers($event);
+        $rows = collect($session->published_results ?? [])->concat($virtual)->filter(function (array $row) use ($filters, $search): bool {
             $gender = $filters['gender'] ?? 'all';
             $age = $filters['age_group'] ?? 'all';
 
@@ -428,6 +429,33 @@ class EventService
             })->all(),
             'pagination' => $this->paginationData($paginator),
         ];
+    }
+
+    /**
+     * Approved virtual results of a hybrid race. They follow the timed runners
+     * without a place, because the two groups didn't run the same course.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function virtualFinishers(Event $event): array
+    {
+        return EventAttendee::query()->where('event_id', $event->id)->where('race_status', 'finished')
+            ->whereNull('race_session_id')
+            ->whereRelation('resultSubmission', 'status', 'approved')
+            ->with('user')->orderBy('recorded_time_ms')->orderBy('id')->get()
+            ->map(fn (EventAttendee $attendee): array => [
+                'rank' => null,
+                'id' => $attendee->id,
+                'bib_number' => $attendee->bib_number,
+                'name' => $attendee->resultName(),
+                'username' => $attendee->user?->username,
+                'avatar_url' => $attendee->user?->avatar,
+                'gender' => $attendee->attendee_data['gender'] ?? $attendee->user?->gender,
+                'age_group' => RaceResultsService::ageGroup($attendee->attendee_data['date_of_birth'] ?? $attendee->user?->date_of_birth),
+                'race_status' => $attendee->race_status,
+                'recorded_time_ms' => $attendee->resultElapsedMs(),
+                'recorded_time_seconds' => $attendee->recorded_time,
+            ])->all();
     }
 
     private function formatLeaderboardAttendee(EventAttendee $attendee, Event $event, int $rank): array

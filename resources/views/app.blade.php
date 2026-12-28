@@ -51,6 +51,24 @@
         @inertiaHead
     </head>
     <body class="font-sans antialiased">
+        {{-- Old browsers can't run the admin panel and would show a blank page. Keep this script in old-style JavaScript. --}}
+        <div id="old-browser" role="alert" style="display: none; margin: 48px auto; max-width: 480px; padding: 24px; border: 1px solid #d4d4d8; border-radius: 8px; background: #ffffff; color: #18181b; font-family: Arial, sans-serif; line-height: 1.5;">
+            <strong style="display: block; margin-bottom: 8px; font-size: 18px;">Please update your browser</strong>
+            This page needs a newer browser. Update Chrome, Safari, Edge or Firefox to the latest version, then open this page again.
+        </div>
+        <script>
+            (function() {
+                var supported = 'noModule' in document.createElement('script')
+                    && window.CSS && CSS.supports && CSS.supports('color', 'oklch(0.5 0 0)');
+
+                if (!supported) {
+                    document.getElementById('old-browser').style.display = 'block';
+                }
+            })();
+        </script>
+        <noscript>
+            <p style="margin: 48px auto; max-width: 480px; padding: 0 24px; font-family: Arial, sans-serif;">Please turn on JavaScript in your browser to use this page.</p>
+        </noscript>
         @inertia
     </body>
 </html>

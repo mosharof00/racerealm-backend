@@ -17,6 +17,7 @@ use App\Models\Like;
 use App\Models\Organization;
 use App\Models\Post;
 use App\Models\PromoCode;
+use App\Models\RaceResultSubmission;
 use App\Models\RaceSession;
 use App\Models\User;
 use App\Models\UserBadge;
@@ -127,6 +128,7 @@ class ShowcaseDemoSeeder extends Seeder
                 'description' => 'Forest tracks, river crossings and one long climb.', 'base_ms' => 4_380_000,
             ]);
 
+            $this->virtualRace($trini, $organizer, $runner, $runners);
             $this->withdrawals($organizer, $trini);
             $this->promoCodes($trini, $events['maracas']);
             $clubs = $this->clubs($trini, $tobago, $runner, $runners);
@@ -366,6 +368,55 @@ class ShowcaseDemoSeeder extends Seeder
         ]);
 
         return ['maracas' => $maracas];
+    }
+
+    /**
+     * A virtual race that is open now: some results approved, some waiting for
+     * the organizer, and a recorded run the demo runner can still send in.
+     *
+     * @param  Collection<int, User>  $runners
+     */
+    public function virtualRace(Organization $organization, User $owner, User $runner, Collection $runners): Event
+    {
+        $event = $this->event($organization, [
+            'title' => 'Holiday Virtual 5K', 'distance' => 5000, 'price' => '0.00', 'start' => now()->subDays(6)->setTime(5, 30), 'type' => 'online',
+            'image' => 'lone-runner', 'location' => 'Anywhere', 'quantity' => 500,
+            'description' => 'Run or walk 5 kilometres wherever you are, on any day of the race, then send in your result.',
+        ]);
+        $event->update(['end_date' => now()->addDays(30)->setTime(20, 0), 'sections' => [
+            ['title' => 'How it works', 'description' => 'Record your run in the app, or type in your time and add a photo of your watch or treadmill.'],
+        ]]);
+        $this->register($event, collect([$runner])->merge($runners->slice(4, 9)));
+
+        foreach ($event->attendees()->where('user_id', '!=', $runner->id)->orderBy('id')->limit(6)->get() as $index => $attendee) {
+            $approved = $index < 4;
+            $seconds = 1435 + $index * 118;
+            RaceResultSubmission::query()->create([
+                'event_id' => $event->id,
+                'event_attendee_id' => $attendee->id,
+                'source' => $index % 2 === 0 ? 'activity' : 'manual',
+                'activity_type' => 'run',
+                'distance_meters' => 5000 + $index * 23,
+                'duration_seconds' => $seconds,
+                'performed_at' => now()->subDays(5 - $index % 4),
+                'photo_path' => $index % 2 === 0 ? null : $this->image('runners-feet'),
+                'status' => $approved ? 'approved' : 'pending',
+                'reviewed_by' => $approved ? $owner->id : null,
+                'reviewed_at' => $approved ? now()->subDay() : null,
+            ]);
+            if ($approved) {
+                $attendee->update(['race_status' => 'finished', 'recorded_time' => $seconds, 'recorded_time_ms' => $seconds * 1000]);
+            }
+        }
+
+        $start = now()->subDays(2)->setTime(10, 5);
+        ActivityLog::query()->create([
+            'user_id' => $runner->id, 'activity_type' => 'run', 'distance_meters' => 5120, 'duration_seconds' => 1688,
+            'calories_burned' => 340, 'steps' => 6350, 'start_time' => $start, 'end_time' => $start->addSeconds(1688),
+            'start_location' => "Queen's Park Savannah",
+        ]);
+
+        return $event;
     }
 
     /**

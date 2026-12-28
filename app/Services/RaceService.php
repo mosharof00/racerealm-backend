@@ -63,7 +63,8 @@ class RaceService
 
             $attendeeQuery = EventAttendee::query()
                 ->where('event_id', $event->id)
-                ->where('race_status', '!=', 'pending_payment');
+                ->where('race_status', '!=', 'pending_payment')
+                ->timedByOrganizer();
 
             if (! empty($attendeeIds)) {
                 $attendeeQuery->whereIn('id', $attendeeIds);
@@ -659,6 +660,7 @@ class RaceService
         return EventAttendee::query()
             ->where('event_id', $eventId)
             ->where('race_status', '!=', 'pending_payment')
+            ->timedByOrganizer()
             ->with('user')
             ->orderBy('bib_number', 'asc')
             ->orderBy('id')

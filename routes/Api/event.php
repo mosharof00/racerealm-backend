@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\V1\EventController;
 use App\Http\Controllers\Api\V1\RaceController;
+use App\Http\Controllers\Api\V1\RaceResultSubmissionController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1/events')->controller(EventController::class)->group(function () {
@@ -36,4 +37,12 @@ Route::prefix('v1/events')->middleware(['auth:api', 'role:organizer'])->controll
     Route::get('/{slug}/race/participants', 'participants');
     Route::get('/{slug}/race/results', 'results');
     Route::post('/{slug}/race/results/actions', 'applyResultsAction');
+});
+
+// Virtual and hybrid races: runners send their own result, the organizer reviews it.
+Route::prefix('v1/events')->middleware('auth:api')->controller(RaceResultSubmissionController::class)->group(function () {
+    Route::get('/{slug}/my-result', 'mine');
+    Route::post('/{slug}/my-result', 'submit')->middleware(['role:participant', 'throttle:20,1']);
+    Route::get('/{slug}/submitted-results', 'index')->middleware('role:organizer');
+    Route::post('/{slug}/submitted-results/{id}/review', 'review')->middleware('role:organizer')->whereNumber('id');
 });

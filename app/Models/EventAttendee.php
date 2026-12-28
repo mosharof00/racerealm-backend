@@ -2,8 +2,10 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class EventAttendee extends Model
 {
@@ -78,6 +80,17 @@ class EventAttendee extends Model
     public function eventTicket(): BelongsTo
     {
         return $this->ticket();
+    }
+
+    public function resultSubmission(): HasOne
+    {
+        return $this->hasOne(RaceResultSubmission::class);
+    }
+
+    /** Runners whose time will come from the organizer, not from an approved virtual result. */
+    public function scopeTimedByOrganizer(Builder $query): void
+    {
+        $query->whereDoesntHave('resultSubmission', fn (Builder $submission) => $submission->where('status', 'approved'));
     }
 
     public function raceSession(): BelongsTo
