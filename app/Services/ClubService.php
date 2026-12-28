@@ -437,14 +437,7 @@ class ClubService
             ->where('status', 'pending')
             ->firstOrFail();
 
-        $member->update(['status' => 'approved']);
-        $this->notifyMember(
-            $targetUser,
-            $club,
-            "You're in {$club->name}",
-            "Your request to join {$club->name} was approved.",
-            'club_join_approved',
-        );
+        $this->decideRequest($club, $member, true);
 
         return [
             'message' => 'Member approved successfully.',
@@ -473,14 +466,7 @@ class ClubService
             ->where('status', 'pending')
             ->firstOrFail();
 
-        $member->update(['status' => 'rejected']);
-        $this->notifyMember(
-            $targetUser,
-            $club,
-            'Club request declined',
-            "Your request to join {$club->name} was declined.",
-            'club_join_declined',
-        );
+        $this->decideRequest($club, $member, false);
 
         return [
             'message' => 'Request rejected successfully.',
@@ -516,6 +502,22 @@ class ClubService
         ];
     }
 
+    /** Approve or decline a waiting join request and tell the person. */
+    public function decideRequest(Club $club, ClubMember $member, bool $approve): void
+    {
+        $member->update(['status' => $approve ? 'approved' : 'rejected']);
+
+        if ($member->user) {
+            $this->notifyMember(
+                $member->user,
+                $club,
+                $approve ? "You're in {$club->name}" : 'Club request declined',
+                "Your request to join {$club->name} was ".($approve ? 'approved.' : 'declined.'),
+                $approve ? 'club_join_approved' : 'club_join_declined',
+            );
+        }
+    }
+
     private function notifyOwnerOfRequest(Club $club, User $requester): void
     {
         $owner = $club->organization?->owner;
@@ -532,7 +534,7 @@ class ClubService
         );
     }
 
-    private function notifyMember(User $user, Club $club, string $title, string $body, string $kind): void
+    public function notifyMember(User $user, Club $club, string $title, string $body, string $kind): void
     {
         NotificationService::send(
             user: $user,

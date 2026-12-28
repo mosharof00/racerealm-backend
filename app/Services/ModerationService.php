@@ -50,10 +50,12 @@ class ModerationService
 
     /**
      * Limit a post query to what the user may see: no posts by blocked
-     * users and none the user hid.
+     * users, none the user hid and none from a removed club.
      */
     public function applyPostVisibility(Builder $query, ?int $userId): Builder
     {
+        $query->outsideRemovedClubs();
+
         if (! $userId) {
             return $query;
         }
@@ -76,6 +78,7 @@ class ModerationService
         }
 
         return $post->status === 'active'
+            && ($post->club_id === null || $post->club !== null)
             && ! $this->isBlockedBetween($user->id, (int) $post->author_id);
     }
 

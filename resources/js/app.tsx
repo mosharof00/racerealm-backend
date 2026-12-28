@@ -16,7 +16,7 @@ configureEcho({
     enabledTransports: import.meta.env.VITE_REVERB_SCHEME === 'https' ? ['ws', 'wss'] : ['ws'],
 });
 
-const appName = import.meta.env.VITE_APP_NAME || 'Laravel';
+const appName = import.meta.env.VITE_APP_NAME || 'Race Realm';
 const appPages = import.meta.glob('./pages/**/*.tsx');
 const modulePages = Object.fromEntries(
     Object.entries(

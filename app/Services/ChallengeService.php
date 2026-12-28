@@ -204,6 +204,7 @@ class ChallengeService
     public function show(string $slug): array
     {
         $challenge = Challenge::query()
+            ->outsideRemovedClubs()
             ->with(['club'])
             ->where('slug', $slug)
             ->withCount([
@@ -324,7 +325,7 @@ class ChallengeService
             abort(401, 'Unauthenticated.');
         }
 
-        $challenge = Challenge::query()->with('club.organization')->where('slug', $slug)->firstOrFail();
+        $challenge = Challenge::query()->outsideRemovedClubs()->with('club.organization')->where('slug', $slug)->firstOrFail();
 
         $existing = ChallengeParticipant::query()
             ->where('challenge_id', $challenge->id)
@@ -387,7 +388,7 @@ class ChallengeService
 
     public function leaderboard(string $slug, array $filters): array
     {
-        $challenge = Challenge::query()->where('slug', $slug)->firstOrFail();
+        $challenge = Challenge::query()->outsideRemovedClubs()->where('slug', $slug)->firstOrFail();
 
         $query = ChallengeParticipant::query()
             ->with('user')

@@ -38,7 +38,7 @@ class SharePageController extends Controller
      */
     private function post(string $slug): ?array
     {
-        $post = Post::query()->with(['author', 'club'])->where('slug', $slug)->where('status', 'active')->first();
+        $post = Post::query()->outsideRemovedClubs()->with(['author', 'club'])->where('slug', $slug)->where('status', 'active')->first();
         if (! $post) {
             return null;
         }
@@ -69,7 +69,7 @@ class SharePageController extends Controller
      */
     private function challenge(string $slug): ?array
     {
-        $challenge = Challenge::query()->where('slug', $slug)->first();
+        $challenge = Challenge::query()->outsideRemovedClubs()->where('slug', $slug)->first();
 
         return $challenge ? [
             'title' => $challenge->title,

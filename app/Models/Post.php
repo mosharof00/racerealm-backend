@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Concerns\HasShareLink;
 use App\Concerns\HasStorageUrl;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -78,6 +79,12 @@ class Post extends Model
         }
 
         return $this->likes()->where('user_id', $userId)->exists();
+    }
+
+    /** Leaves out posts of clubs that were removed. */
+    public function scopeOutsideRemovedClubs(Builder $query): void
+    {
+        $query->where(fn (Builder $q) => $q->whereNull('club_id')->orWhereHas('club'));
     }
 
     public function club(): BelongsTo

@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Concerns\HasShareLink;
 use App\Concerns\HasStorageUrl;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -37,6 +38,12 @@ class Challenge extends Model
     public function getThumbnailUrlAttribute(?string $value): ?string
     {
         return $this->resolveStorageUrl($value);
+    }
+
+    /** Leaves out challenges of clubs that were removed. */
+    public function scopeOutsideRemovedClubs(Builder $query): void
+    {
+        $query->whereHas('club');
     }
 
     public function club(): BelongsTo

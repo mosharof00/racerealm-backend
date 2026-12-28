@@ -1,5 +1,5 @@
 import type { InertiaLinkProps } from '@inertiajs/react';
-import { ClipboardList, Coins, Flag, FileText, FolderTree, Globe, LifeBuoy, Mail, Package, Scale, Settings, ShoppingBag, Ticket, User, Users } from 'lucide-react';
+import { ClipboardList, Coins, Flag, FileText, FolderTree, Globe, LifeBuoy, Mail, Package, Scale, Settings, ShoppingBag, Ticket, User, Users, UsersRound } from 'lucide-react';
 import type { ComponentType, SVGProps } from 'react';
 import { toUrl } from '@/lib/utils';
 import { dashboard } from '@/routes';
@@ -132,8 +132,16 @@ export const adminMenuSections: AdminMenuSection[] = [
     {
         id: 'community',
         title: 'Community',
-        description: 'Review content people reported in the app',
+        description: 'Clubs, and content people reported in the app',
         items: [
+            {
+                id: 'clubs',
+                title: 'Clubs',
+                href: '/clubs',
+                relatedRoutes: ['/clubs', '/clubs/[^/]+'],
+                icon: UsersRound,
+                roles: ['super-admin', 'admin'],
+            },
             {
                 id: 'moderation',
                 title: 'Reported Content',

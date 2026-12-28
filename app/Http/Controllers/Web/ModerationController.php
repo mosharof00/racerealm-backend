@@ -38,7 +38,7 @@ class ModerationController extends Controller
             (bool) ($data['suspend_author'] ?? false),
         );
 
-        return back()->with('success', $data['action'] === 'remove' ? 'Post removed.' : 'Reports dismissed; the post stays up.');
+        return back()->with('success', $data['action'] === 'remove' ? 'Post hidden from the app. Open reports are resolved.' : 'Post is visible. Open reports are dismissed.');
     }
 
     public function resolveComment(Request $request, int $comment): RedirectResponse
@@ -51,7 +51,7 @@ class ModerationController extends Controller
             (bool) ($data['suspend_author'] ?? false),
         );
 
-        return back()->with('success', $data['action'] === 'remove' ? 'Comment removed.' : 'Reports dismissed; the comment stays up.');
+        return back()->with('success', $data['action'] === 'remove' ? 'Comment removed.' : 'Comment is visible. Open reports are dismissed.');
     }
 
     /**
