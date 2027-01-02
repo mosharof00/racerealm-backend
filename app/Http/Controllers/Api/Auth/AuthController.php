@@ -233,22 +233,23 @@ class AuthController extends Controller
     public function socialiteLogin(SocialiteLoginRequest $request): JsonResponse
     {
         try {
-            $deviceId = $this->resolveDeviceId($request);
-            $deviceName = $this->resolveDeviceName($request);
-
-            $result = $this->socialiteService->loginWithSocialite(
-                $request->provider,
-                $request->token,
-                $deviceId,
-                $deviceName,
+            $result = $this->socialiteService->signIn(
+                $request->validated('provider'),
+                $request->validated('token'),
+                $request->validated('name'),
+                $this->resolveDeviceId($request),
+                $this->resolveDeviceName($request),
             );
 
             return $this->success([
-                'user' => new UserResource($result['data']),
+                'user' => new UserResource($result['user']),
+                'is_profile_selected' => $result['user']->is_profile_selected,
                 'access_token' => $result['access_token'],
                 'refresh_token' => $result['refresh_token'],
                 'expires_in' => $result['expires_in'],
-            ], $result['message'], $result['code']);
+            ], $result['is_new'] ? 'Welcome to Race Realm!' : 'Login successful.');
+        } catch (ApiException $e) {
+            return $this->error($e->getMessage(), $e->getStatusCode(), [], $e->getRedirectTo());
         } catch (Exception $e) {
             return $this->error($e->getMessage(), 401);
         }

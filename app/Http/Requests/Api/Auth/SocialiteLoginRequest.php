@@ -14,9 +14,9 @@ class SocialiteLoginRequest extends BaseRequest
     public function rules(): array
     {
         return [
-            'provider' => 'required|string|in:google,facebook,apple',
-            'token' => 'required|string',
-            'role' => 'nullable|string|in:participant,organizer',
+            'provider' => 'required|string|in:google,apple',
+            'token' => 'required|string|max:5000',
+            'name' => 'nullable|string|max:191',
             'device_id' => 'nullable|string|max:255',
             'device_name' => 'nullable|string|max:191',
         ];
@@ -26,9 +26,8 @@ class SocialiteLoginRequest extends BaseRequest
     {
         return [
             'provider.required' => 'The provider field is required.',
-            'provider.in' => 'The provider must be one of: google, facebook, apple.',
+            'provider.in' => 'The provider must be google or apple.',
             'token.required' => 'The token field is required.',
-            'role.in' => 'The role must be either participant or organizer.',
         ];
     }
 }

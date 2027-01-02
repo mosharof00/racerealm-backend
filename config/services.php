@@ -35,16 +35,13 @@ return [
         ],
     ],
 
+    // The app IDs that sign-in tokens may be issued to, separated by commas.
     'google' => [
-        'client_id' => env('GOOGLE_CLIENT_ID'),
-        'client_secret' => env('GOOGLE_CLIENT_SECRET'),
-        'redirect' => env('GOOGLE_REDIRECT_URI'),
+        'audiences' => array_values(array_filter(array_map('trim', explode(',', (string) env('GOOGLE_CLIENT_ID', ''))))),
     ],
 
     'apple' => [
-        'client_id' => env('APPLE_CLIENT_ID'),
-        'client_secret' => env('APPLE_CLIENT_SECRET'),
-        'redirect' => env('APPLE_REDIRECT_URI'),
+        'audiences' => array_values(array_filter(array_map('trim', explode(',', (string) env('APPLE_CLIENT_ID', ''))))),
     ],
 
     'stripe' => [

@@ -2,97 +2,107 @@
 
 namespace App\Services\Api\Auth;
 
+use App\Exceptions\ApiException;
 use App\Models\OauthAccount;
 use App\Models\User;
-use Exception;
-use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
-use Laravel\Socialite\Facades\Socialite;
-use Symfony\Component\HttpKernel\Exception\UnauthorizedHttpException;
 
 class SocialiteService
 {
-    public function __construct(private TokenService $tokenService) {}
+    public function __construct(
+        private TokenService $tokenService,
+        private SocialTokenVerifier $verifier,
+        private UsernameGeneratorService $usernames,
+    ) {}
 
     /**
-     * @param  array<string, mixed>  $options
-     * @return array<string, mixed>
+     * Sign in with the identity token from Google or Apple, creating the
+     * account the first time.
+     *
+     * @param  ?string  $name  Apple gives the name to the phone, and only on the first sign-in.
+     * @return array{user: User, is_new: bool, access_token: string, refresh_token: string, expires_in: int}
      */
-    public function loginWithSocialite(
+    public function signIn(
         string $provider,
-        string $socialToken,
-        // string $role = 'user',
+        string $token,
+        ?string $name = null,
         string $deviceId = '',
         ?string $deviceName = null,
     ): array {
-        try {
-            $socialUser = Socialite::driver($provider)->stateless()->userFromToken($socialToken);
-        } catch (Exception $e) {
-            Log::error(strtoupper($provider).' login error: '.$e->getMessage());
-            throw new UnauthorizedHttpException('', 'Invalid token or provider');
-        }
+        $identity = $this->verifier->verify($provider, $token);
 
-        if (! $socialUser || ! $socialUser->getEmail()) {
-            throw new UnauthorizedHttpException('', 'Invalid social user data');
-        }
-
-        $user = User::query()->where('email', $socialUser->getEmail())->first();
-        $isNewUser = false;
-
-        if (! $user) {
-            $user = $this->createNewUser($socialUser);
-            $isNewUser = true;
-        }
-
-        // Upsert oauth account link
-        OauthAccount::updateOrCreate(
-            [
-                'provider' => $provider,
-                'provider_id' => (string) $socialUser->getId(),
-            ],
-            [
-                'user_id' => $user->id,
-                'avatar_url' => $socialUser->getAvatar(),
-            ]
-        );
-
-        $tokens = $this->tokenService->generateTokens($user, $deviceId, $deviceName);
+        [$user, $isNew] = DB::transaction(fn (): array => $this->findOrCreateUser($provider, $identity, $name));
 
         return [
-            'status' => true,
-            'message' => $isNewUser ? 'User registered successfully' : 'User logged in successfully',
-            'code' => $isNewUser ? 201 : 200,
-            'access_token' => $tokens['access_token'],
-            'refresh_token' => $tokens['refresh_token'],
-            'expires_in' => $tokens['expires_in'],
-            'data' => $user,
+            'user' => $user,
+            'is_new' => $isNew,
+            ...$this->tokenService->generateTokens($user, $deviceId, $deviceName),
         ];
     }
 
-    private function createNewUser(object $socialUser): User
+    /**
+     * @param  array{id: string, email: ?string, email_verified: bool, name: ?string, avatar: ?string}  $identity
+     * @return array{0: User, 1: bool}
+     */
+    private function findOrCreateUser(string $provider, array $identity, ?string $name): array
     {
-        $fullName = $socialUser->getName() ?? $socialUser->getNickname() ?? 'Unknown';
-
-        $nameParts = explode(' ', $fullName, 2);
-        $firstName = $nameParts[0];
-        $lastName = $nameParts[1] ?? null;
-
-        $username = strtolower(substr($firstName, 0, 6).(isset($lastName) ? substr($lastName, 0, 6) : ''));
-
-        if (User::query()->where('username', $username)->exists()) {
-            $username .= rand(1000, 9999);
+        $linked = OauthAccount::query()
+            ->where('provider', $provider)
+            ->where('provider_id', $identity['id'])
+            ->first()?->user;
+        if ($linked) {
+            return [$linked, false];
         }
 
-        $user = User::create([
-            'first_name' => $firstName,
-            'last_name' => $lastName,
-            'email' => $socialUser->getEmail(),
-            'username' => $username,
-            'password' => bcrypt(Str::random(16)),
+        $email = $identity['email'];
+        if (! $email || ! $identity['email_verified']) {
+            throw new ApiException(
+                ucfirst($provider)." didn't share a confirmed email address. Please sign up with your email instead.",
+                422,
+            );
+        }
+
+        $user = User::query()->whereRaw('lower(email) = ?', [$email])->first();
+        $isNew = $user === null;
+
+        if ($isNew) {
+            $user = $this->createUser($identity, $name);
+        } elseif ($user->email_verified_at === null) {
+            // Nobody proved they own this address when the account was made, so
+            // whoever set its password must not keep a way in.
+            $user->forceFill(['email_verified_at' => now(), 'password' => Hash::make(Str::random(64))])->save();
+            $this->tokenService->revokeAllDevices($user);
+        }
+
+        OauthAccount::query()->updateOrCreate(
+            ['provider' => $provider, 'provider_id' => $identity['id']],
+            ['user_id' => $user->id, 'avatar_url' => $identity['avatar']],
+        );
+
+        return [$user, $isNew];
+    }
+
+    /**
+     * @param  array{id: string, email: ?string, email_verified: bool, name: ?string, avatar: ?string}  $identity
+     */
+    private function createUser(array $identity, ?string $name): User
+    {
+        $fullName = trim((string) ($identity['name'] ?: $name)) ?: 'Runner';
+        $parts = preg_split('/\s+/', $fullName, 2);
+        $first = Str::limit($parts[0], 100, '');
+        $last = isset($parts[1]) ? Str::limit($parts[1], 100, '') : null;
+
+        return User::query()->create([
+            'first_name' => $first,
+            'last_name' => $last,
+            'email' => $identity['email'],
+            'username' => $this->usernames->generateFromNames($first, $last),
+            'password' => Hash::make(Str::random(64)),
+            'avatar_url' => $identity['avatar'],
             'email_verified_at' => now(),
             'terms_accepted_at' => now(),
-        ]);
-
-        return $user;
+        ])->refresh();
     }
 }

@@ -122,7 +122,8 @@ class FortifyServiceProvider extends ServiceProvider
 
         // Limits social login attempts per IP to prevent automated OAuth abuse
         RateLimiter::for('social_login', function (Request $request) {
-            return Limit::perMinute(5)->by($request->ip());
+            // Runners at a race can share one Wi-Fi address.
+            return Limit::perMinute(20)->by($request->ip());
         });
     }
 }
