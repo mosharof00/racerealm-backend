@@ -50,4 +50,10 @@ return [
         'webhook_secret' => env('STRIPE_WEBHOOK_SECRET'),
     ],
 
+    'google_maps' => [
+        'key' => env('GOOGLE_MAPS_SERVER_KEY'),
+        // Requests a day, for everyone together, to stay within the free quota.
+        'daily_limit' => (int) env('GOOGLE_MAPS_DAILY_LIMIT', 300),
+    ],
+
 ];

@@ -10,6 +10,7 @@ use App\Models\EventAttendee;
 use App\Models\OauthAccount;
 use App\Models\Organization;
 use App\Models\Post;
+use App\Models\SavedRoute;
 use App\Models\User;
 use App\Models\UserDevice;
 use Carbon\Carbon;
@@ -761,6 +762,10 @@ class UserService
             ]);
             $user->notifications()->delete();
             OauthAccount::query()->where('user_id', $user->id)->delete();
+            SavedRoute::query()->where('user_id', $user->id)->delete();
+            // Totals may back a published result; where they went is theirs.
+            ActivityLog::query()->where('user_id', $user->id)
+                ->update(['route_geometry' => null, 'start_location' => null, 'end_location' => null]);
 
             $user->forceFill([
                 'first_name' => 'Deleted',

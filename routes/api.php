@@ -22,6 +22,7 @@ require __DIR__.'/Api/club.php';
 require __DIR__.'/Api/post.php';
 require __DIR__.'/Api/promo-code.php';
 require __DIR__.'/Api/activity.php';
+require __DIR__.'/Api/saved-route.php';
 require __DIR__.'/Api/badge.php';
 require __DIR__.'/Api/organizer.php';
 
